@@ -34,7 +34,11 @@ def save_settings(updates: dict) -> None:
     if not isinstance(updates, dict):
         raise TypeError("settings updates must be a dictionary")
     data = load_settings()
-    data.update(updates)
+    for key, value in updates.items():
+        if isinstance(value, dict) and isinstance(data.get(key), dict):
+            data[key].update(value)
+        else:
+            data[key] = value
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     temporary = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".tmp")
     try:
@@ -55,7 +59,7 @@ def setup_completed() -> bool:
 
 def preferred_provider() -> str | None:
     value = load_settings().get("default_provider")
-    return value if value in PROVIDERS else None
+    return value if isinstance(value, str) and value in PROVIDERS else None
 
 # Model names can be changed without editing code, for example:
 #   ETCODE_MODEL_CLAUDE=anthropic/claude-opus-5-5
@@ -70,6 +74,8 @@ PROVIDERS = {
     },
 }
 _saved_ollama = load_settings().get("ollama", {})
+if not isinstance(_saved_ollama, dict):
+    _saved_ollama = {}
 OLLAMA_API_BASE = os.environ.get(
     "ETCODE_OLLAMA_API_BASE",
     _saved_ollama.get("api_base", "http://localhost:11434")

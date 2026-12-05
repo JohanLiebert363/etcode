@@ -245,14 +245,16 @@ def run_setup(console: Console | None = None) -> bool:
 
         status = ollama.check(force=True)
         if not status.running:
-            console.print("\nOllama is not currently reachable.")
-            if not Confirm.ask("Install Ollama now?", default=False):
+            console.print("\\nOllama is not currently reachable.")
+            needs_install = _ollama_command() is None
+            question = "Install Ollama now?" if needs_install else "Start the installed Ollama server now?"
+            if not Confirm.ask(question, default=False):
                 cloud = [p for p in ("openai", "gemini", "claude") if config.get_key(p)]
                 config.save_settings({"setup_completed": True,
                                       "default_provider": cloud[0] if cloud else None})
-                console.print("You can install Ollama later and run etcode --setup.")
+                console.print("You can set up Ollama later and run etcode --setup.")
                 return True
-            if not _ollama_command() and not _install_ollama(console):
+            if needs_install and not _install_ollama(console):
                 console.print("[yellow]Ollama was not installed. You can retry with etcode --setup.[/]")
                 config.save_settings({"setup_completed": True})
                 return True

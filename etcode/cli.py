@@ -120,7 +120,7 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
                 agent.provider = ui.pick_provider(provider_options(available), default=agent.provider)
                 ui.info(f"Now using {agent.provider} ({config.model_for(agent.provider)}).")
         elif argument not in config.PROVIDERS:
-            ui.warn("Usage: /provider openai | gemini | claude")
+            ui.warn("Usage: /provider openai | gemini | claude | ollama")
         elif argument not in config.configured_providers():
             ui.warn(f"No API key for {argument}. Run `etcode keys` in another terminal to add one.")
         else:

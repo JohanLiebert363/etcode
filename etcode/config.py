@@ -22,8 +22,16 @@ PROVIDERS = {
     "openai": {"label": "OpenAI", "env": "OPENAI_API_KEY", "model": "openai/gpt-4o"},
     "gemini": {"label": "Google Gemini", "env": "GEMINI_API_KEY", "model": "gemini/gemini-3.5-flash"},
     "claude": {"label": "Anthropic Claude", "env": "ANTHROPIC_API_KEY", "model": "anthropic/claude-sonnet-5-5"},
+    "ollama": {
+        "label": "Ollama (Local)",
+        "env": "OLLAMA_API_KEY",
+        "model": "ollama_chat/qwen2.5-coder:7b",
+    },
 }
-
+OLLAMA_API_BASE = os.environ.get(
+    "ETCODE_OLLAMA_API_BASE",
+    "http://localhost:11434"
+)
 
 def _int_env(name: str, default: int) -> int:
     try:
@@ -81,4 +89,8 @@ def get_key(provider: str) -> str:
 
 
 def configured_providers() -> list[str]:
-    return [name for name in PROVIDERS if get_key(name)]
+    """Return providers that are ready to use."""
+    return ["ollama"] + [
+        name for name in PROVIDERS
+        if name != "ollama" and get_key(name)
+    ]

@@ -47,6 +47,7 @@ class Agent:
         self._turn = new_totals()             # current turn
         self.messages: list[dict] = []
         self.changes_applied = 0
+        self._rag_context = ""
 
     # ---- helpers -----------------------------------------------------------
 
@@ -106,6 +107,24 @@ class Agent:
     def run_turn(self, user_text: str) -> None:
         user_message = {"role": "user", "content": user_text}
         self.messages.append(user_message)
+
+        # Retrieve local code examples once per user request.
+        self._rag_context = ""
+        try:
+            from .rag import search_code, format_context
+
+            matches = search_code(user_text, limit=3)
+            self._rag_context = format_context(matches)
+
+            if matches:
+                self.ui.show_note(
+                    f"RAG: retrieved {len(matches)} local code references."
+                )
+        except Exception as error:
+            self.ui.warn(
+                f"Local RAG unavailable: {type(error).__name__}: {error}"
+            )
+
         applied_before = self.changes_applied
         self._turn = new_totals()
         try:
@@ -175,7 +194,14 @@ class Agent:
         """Ask the AI for the next step. Returns (reply, text_was_already_shown).
         On a rate limit, offers to continue with another configured provider."""
         while True:
-            messages = [self.system_prompt()] + self.messages
+            system_message = self.system_prompt()
+
+            if self._rag_context:
+                system_message["content"] += (
+                    "\\n\\n" + self._rag_context
+                )
+
+            messages = [system_message] + self.messages
             try:
                 if self.streaming:
                     with self.ui.stream_reply() as stream:

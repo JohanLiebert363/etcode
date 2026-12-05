@@ -189,14 +189,14 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
     if provider not in config.PROVIDERS:
         raise ValueError(f"Unknown provider: {provider}")
 
-    key = config.get_key(provider)
-    if not key:
+    key = config.get_key(provider) if provider != "ollama" else None
+
+    if provider != "ollama" and not key:
         info = config.PROVIDERS[provider]
         raise MissingKeyError(
             f"No API key for {info['label']}. Run `etcode keys` to add one, "
             f"or set {info['env']}."
         )
-
     import litellm  # imported late: it is slow to load
 
     litellm.drop_params = True
@@ -205,11 +205,15 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
     model = config.model_for(provider)
     kwargs = dict(
         model=model,
-        api_key=key,
         messages=messages,
         timeout=config.REQUEST_TIMEOUT,
         num_retries=0,
     )
+
+    if provider == "ollama":
+        kwargs["api_base"] = config.OLLAMA_API_BASE
+    else:
+        kwargs["api_key"] = key
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = "auto"

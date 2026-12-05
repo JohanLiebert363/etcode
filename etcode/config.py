@@ -16,7 +16,46 @@ def config_dir() -> Path:
     return Path(base) / "etcode"
 
 
+SETTINGS_FILE = config_dir() / "settings.json"
 KEY_FILE = Path(os.environ.get("ETCODE_KEY_FILE") or config_dir() / "api.json")
+
+
+def load_settings() -> dict:
+    """Load non-secret preferences; missing or damaged files count as empty."""
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_settings(updates: dict) -> None:
+    """Merge preferences without touching API keys or unrelated settings."""
+    if not isinstance(updates, dict):
+        raise TypeError("settings updates must be a dictionary")
+    data = load_settings()
+    data.update(updates)
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".tmp")
+    try:
+        temporary.write_text(json.dumps(data, indent=2) + "\\n", encoding="utf-8")
+        if os.name != "nt":
+            temporary.chmod(0o600)
+        os.replace(temporary, SETTINGS_FILE)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def setup_completed() -> bool:
+    return load_settings().get("setup_completed") is True
+
+
+def preferred_provider() -> str | None:
+    value = load_settings().get("default_provider")
+    return value if value in PROVIDERS else None
 
 # Model names can be changed without editing code, for example:
 #   ETCODE_MODEL_CLAUDE=anthropic/claude-opus-5-5
@@ -30,9 +69,10 @@ PROVIDERS = {
         "model": "ollama_chat/qwen2.5-coder:7b",
     },
 }
+_saved_ollama = load_settings().get("ollama", {})
 OLLAMA_API_BASE = os.environ.get(
     "ETCODE_OLLAMA_API_BASE",
-    "http://localhost:11434"
+    _saved_ollama.get("api_base", "http://localhost:11434")
 )
 
 
@@ -91,7 +131,13 @@ def sessions_dir() -> Path:
 
 
 def model_for(provider: str) -> str:
-    return os.environ.get(f"ETCODE_MODEL_{provider.upper()}") or PROVIDERS[provider]["model"]
+    """Environment overrides win, followed by the saved choice and built-in default."""
+    override = os.environ.get(f"ETCODE_MODEL_{provider.upper()}")
+    if override:
+        return override
+    saved = load_settings().get("models", {})
+    model = saved.get(provider) if isinstance(saved, dict) else None
+    return model if isinstance(model, str) and model.strip() else PROVIDERS[provider]["model"]
 
 
 def load_key_file() -> dict:

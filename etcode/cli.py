@@ -31,6 +31,7 @@ INIT_PROMPT = (
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog="etcode", description="Etcode: an AI coding assistant for your terminal.")
     parser.add_argument("--version", action="version", version=f"etcode {__version__}")
+    parser.add_argument("--setup", action="store_true", help="run the hardware and local-model setup wizard")
     commands = parser.add_subparsers(dest="command", metavar="[command]")
     keys = commands.add_parser("keys", help="open the page where you save your API keys")
     keys.add_argument("--port", type=int, default=5000)
@@ -326,11 +327,23 @@ def main(argv=None) -> int:
     interactive = sys.stdin.isatty()
     ui = TerminalUI(interactive)
 
+    if args.setup:
+        if not interactive:
+            ui.warn("The setup wizard needs an interactive terminal.")
+            return 2
+        from .setup import run_setup
+        return 0 if run_setup(ui.console) else 130
+
     try:
         ws = Workspace(args.workspace)
     except ToolError as error:
         ui.error(error)
         return 2
+
+    if interactive and not config.setup_completed():
+        from .setup import run_setup
+        run_setup(ui.console)
+        ollama.clear_cache()
 
     configured = config.configured_providers()
     if not configured:
@@ -346,8 +359,11 @@ def main(argv=None) -> int:
     if interactive:
         ui.banner(ws.root)
     provider = args.provider
+    preferred = config.preferred_provider()
     if not provider:
-        if len(configured) == 1 or not interactive:
+        if preferred in configured:
+            provider = preferred
+        elif len(configured) == 1 or not interactive:
             provider = configured[0]
         else:
             provider = ui.pick_provider(provider_options(configured), default=configured[0])

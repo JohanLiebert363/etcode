@@ -23,6 +23,16 @@ To update later: `pipx upgrade etcode`.
 
 ## First run
 
+On your first interactive launch, Etcode opens a hardware setup wizard. It checks RAM, CPU, NVIDIA GPU memory (when available), and free disk space, then recommends a local coding model. Installing Ollama and downloading a model are optional and always require your confirmation. Preferences are saved in settings.json in your Etcode user folder; API keys remain separately stored in api.json.
+
+Run the wizard again at any time:
+
+```
+etcode --setup
+```
+
+If you prefer a cloud provider, skip Ollama installation, then add a key:
+
 ```
 etcode keys
 ```
@@ -61,7 +71,7 @@ You can also set `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` inst
 | `/review`, `/explain`, `/fix`, `/test`, `/commit`, `/plan` | built-in skills, see below |
 | `/status`, `/clear`, `/help`, `/exit` | the rest of the commands |
 
-Options: `etcode --continue` (or `-c`) picks up your last conversation, `etcode --allow-commands` lets the AI run commands without asking (risky), `etcode -w FOLDER` works on another folder, `etcode -p openai|gemini|claude` skips the provider question, `etcode --auto` starts with auto-approve on, `etcode --version`.
+Options: `etcode --setup` reruns the hardware and local-model wizard, `etcode --continue` (or `-c`) picks up your last conversation, `etcode --allow-commands` lets the AI run commands without asking (risky), `etcode -w FOLDER` works on another folder, `etcode -p openai|gemini|claude` skips the provider question, `etcode --auto` starts with auto-approve on, `etcode --version`.
 
 ## Skills
 

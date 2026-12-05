@@ -1,9 +1,11 @@
 """Settings and API keys for the Etcode terminal app."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 
 def config_dir() -> Path:
     """Per-user folder for settings: %APPDATA%\\etcode on Windows, ~/.config/etcode elsewhere."""
@@ -22,8 +24,39 @@ PROVIDERS = {
     "openai": {"label": "OpenAI", "env": "OPENAI_API_KEY", "model": "openai/gpt-4o"},
     "gemini": {"label": "Google Gemini", "env": "GEMINI_API_KEY", "model": "gemini/gemini-3.5-flash"},
     "claude": {"label": "Anthropic Claude", "env": "ANTHROPIC_API_KEY", "model": "anthropic/claude-sonnet-5-5"},
+    "ollama": {
+        "label": "Ollama (Local)",
+        "env": "OLLAMA_API_KEY",
+        "model": "ollama_chat/qwen2.5-coder:7b",
+    },
 }
+OLLAMA_API_BASE = os.environ.get(
+    "ETCODE_OLLAMA_API_BASE",
+    "http://localhost:11434"
+)
 
+
+def is_loopback_url(url: str) -> bool:
+    """True when the address points at this computer (localhost, 127.x.x.x, ::1)."""
+    try:
+        host = urlparse(url).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def can_receive_local_context(provider: str) -> bool:
+    """The privacy rule for retrieved local code (RAG): only a model running on THIS computer
+    may receive it. That is Ollama, and only while its address is this computer.
+    Cloud providers never receive it. There is no setting that changes this."""
+    return provider == "ollama" and is_loopback_url(OLLAMA_API_BASE)
 
 def _int_env(name: str, default: int) -> int:
     try:
@@ -81,4 +114,12 @@ def get_key(provider: str) -> str:
 
 
 def configured_providers() -> list[str]:
-    return [name for name in PROVIDERS if get_key(name)]
+    """Return providers that are ready to use. Cloud providers need a key; Ollama needs a
+    running server (one quick, cached check, so an offline Ollama never hides the others)."""
+    from . import ollama  # imported here because ollama.py imports this module
+
+    local = ["ollama"] if ollama.is_running() else []
+    return local + [
+        name for name in PROVIDERS
+        if name != "ollama" and get_key(name)
+    ]

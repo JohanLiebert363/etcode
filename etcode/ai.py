@@ -19,6 +19,26 @@ class MissingKeyError(ValueError):
     pass
 
 
+class PrivacyError(RuntimeError):
+    """Local code context was about to be sent to a provider that must not receive it."""
+
+
+def guard_local_context(provider: str, messages: list) -> None:
+    """Last line of defence for RAG privacy. The agent already leaves retrieved code out of
+    requests to cloud providers; this refuses the request outright if it is there anyway.
+    Only system messages are checked: that is where Etcode puts retrieved context, and file
+    contents the AI read (which may legitimately mention the marker) are not affected."""
+    if config.can_receive_local_context(provider):
+        return
+    from .rag import CONTEXT_MARKER
+
+    for message in messages:
+        if message.get("role") == "system" and CONTEXT_MARKER in str(message.get("content") or ""):
+            raise PrivacyError(
+                f"Blocked: local code references must not be sent to {provider}. Nothing was sent."
+            )
+
+
 @dataclass
 class Reply:
     """One answer from the AI. usage = {prompt, completion, estimated, cost} (cost may be None)."""
@@ -188,15 +208,16 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
     on_text(piece) is called as text arrives."""
     if provider not in config.PROVIDERS:
         raise ValueError(f"Unknown provider: {provider}")
+    guard_local_context(provider, messages)
 
-    key = config.get_key(provider)
-    if not key:
+    key = config.get_key(provider) if provider != "ollama" else None
+
+    if provider != "ollama" and not key:
         info = config.PROVIDERS[provider]
         raise MissingKeyError(
             f"No API key for {info['label']}. Run `etcode keys` to add one, "
             f"or set {info['env']}."
         )
-
     import litellm  # imported late: it is slow to load
 
     litellm.drop_params = True
@@ -205,11 +226,15 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
     model = config.model_for(provider)
     kwargs = dict(
         model=model,
-        api_key=key,
         messages=messages,
         timeout=config.REQUEST_TIMEOUT,
         num_retries=0,
     )
+
+    if provider == "ollama":
+        kwargs["api_base"] = config.OLLAMA_API_BASE
+    else:
+        kwargs["api_key"] = key
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = "auto"

@@ -1,7 +1,7 @@
 # Etcode
 [![Tests](https://github.com/JohanLiebert363/etcode/actions/workflows/tests.yml/badge.svg)](https://github.com/JohanLiebert363/etcode/actions/workflows/tests.yml)
 
-An AI coding assistant for your terminal. It works with OpenAI, Gemini, and Claude, and can read and change files in the folder you run it from. You approve every change first.
+An AI coding assistant for your terminal. It works with OpenAI, Gemini, and Claude, or with a local model through Ollama, and can read and change files in the folder you run it from. You approve every change first.
 <img width="1218" height="612" alt="Screenshot 2026-11-05 231259" src="https://github.com/user-attachments/assets/e2357b1e-30a4-4f00-a236-3b352a48dc58" />
 
 ## Install
@@ -95,6 +95,42 @@ Project skills override global ones, which override built-in ones. A skill canno
 
 Put a file called `ETCODE.md` in a project folder and Etcode reads it on every request: how to build and test, coding style, files never to touch. Run `/init` and the AI writes a first version for you (you approve it like any file). A global `ETCODE.md` in your user folder (`%APPDATA%\etcode` on Windows, `~/.config/etcode` elsewhere) applies to every project. Only keep instructions you trust in these files, and be careful with an `ETCODE.md` that came from someone else's repository.
 
+## Local models (Ollama)
+
+Etcode can use a model that runs on your own computer through [Ollama](https://ollama.com), with no API key and no internet once the model is downloaded.
+
+```
+ollama pull qwen2.5-coder:7b
+etcode -p ollama
+```
+
+Ollama appears in the provider list (`/provider`, the start-up menu) **only while its server is running**. Etcode checks once, with a 1.5 second limit, so a stopped Ollama never slows down or hides the cloud providers. If you choose Ollama and the model is not installed, Etcode tells you the `ollama pull` command to run. Use another model with `ETCODE_MODEL_OLLAMA=ollama_chat/<name>`, and another server address with `ETCODE_OLLAMA_API_BASE` (default `http://localhost:11434`).
+
+## Local RAG (optional)
+
+If you have a local code database, Etcode can add a few relevant code references to the request. This is optional and off until you set it up. Etcode works normally without it.
+
+Install the extra dependency:
+
+```
+pipx inject etcode chromadb      # if you installed Etcode with pipx
+pip install chromadb             # if you installed Etcode with pip (in the same environment)
+pip install -e ".[rag]"          # from a clone of the repository
+ollama pull nomic-embed-text     # the model that turns your question into a search vector
+```
+
+RAG needs a ChromaDB database in `~/etcode-training/chroma_db` (collection `etcode_code`; change the folder with `ETCODE_RAG_DB` and the embedding model with `ETCODE_EMBED_MODEL`). Etcode does not build this database yet. If the folder does not exist, RAG stays silent. If it exists but ChromaDB is missing, Etcode says so once and carries on.
+
+**Privacy rule: retrieved code never leaves your computer.**
+
+- Only a model running on this computer (Ollama at `localhost`, `127.x.x.x` or `::1`) can receive retrieved code.
+- OpenAI, Gemini and Claude never receive it. For them Etcode does not even run the search. There is no setting that changes this.
+- It is enforced in the backend, for every request: if you switch provider, or a rate limit makes Etcode fall back to a cloud provider in the middle of a turn, the references are left out of that request. As a last safety net, the request function refuses to send them to a non-local provider at all.
+- If `ETCODE_OLLAMA_API_BASE` points at another machine, that counts as not local and RAG is skipped.
+- The search itself (your question turned into a vector) goes only to your local Ollama.
+
+What this does **not** cover: the conversation. If a local model quotes a reference in its answer, that answer is part of the conversation history, and the history goes to whichever provider you switch to next. File contents the AI reads with its tools are sent to the current provider, as always. Use `/clear` before switching from a local model to a cloud one if that matters for your code.
+
 ## Replies, tokens and cost
 
 Replies appear as they are written. After each one you see the tokens used and, when the model has a known price, an estimate at list price, for this turn and for the session. `~` marks numbers the provider did not report and Etcode estimated. Free plans are not billed, so treat the cost as what the same use would cost on a paid plan.
@@ -150,12 +186,18 @@ If a message fails, press the up arrow to bring it back. Daily limits and unpaid
 | `ETCODE_AUTO_FALLBACK` | off | `1` switches AI on a rate limit without asking |
 | `ETCODE_SAFE_COMMANDS` | on | `0` asks before every command |
 | `ETCODE_AUTOSAVE` | on | `0` stops saving conversations |
+| `ETCODE_MODEL_OLLAMA` | `ollama_chat/qwen2.5-coder:7b` | the Ollama model to use |
+| `ETCODE_OLLAMA_API_BASE` | `http://localhost:11434` | where the Ollama server is |
+| `ETCODE_RAG_DB` | `~/etcode-training/chroma_db` | folder of the local RAG database |
+| `ETCODE_EMBED_MODEL` | `nomic-embed-text` | Ollama model used to search the RAG database |
 
 ## Develop
 
 ```
 git clone https://github.com/JohanLiebert363/etcode
 cd etcode
-pip install -e .
+pip install -e .            # add ".[rag]" to also install local RAG support
 python -m unittest discover -s tests -v
 ```
+
+The tests need no API keys, no internet, no Ollama and no ChromaDB.

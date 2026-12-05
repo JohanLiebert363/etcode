@@ -10,7 +10,7 @@ from rich.markup import escape
 
 import time
 
-from . import __version__, ai, config, sessions, skills
+from . import __version__, ai, config, ollama, sessions, skills
 from .agent import Agent, describe_usage
 from .attach import expand_mentions
 from .tools import ToolError, Workspace
@@ -49,10 +49,36 @@ def provider_options(names: list[str]) -> list[tuple[str, str]]:
     return [(name, f"{config.PROVIDERS[name]['label']}  ({config.model_for(name)})") for name in names]
 
 
+def warn_if_model_missing(ui, provider: str) -> None:
+    """When Ollama is the chosen AI: say at once if its model is not installed."""
+    if provider == "ollama":
+        problem = ollama.describe(ollama.check())
+        if problem:
+            ui.warn(problem)
+
+
+def unavailable_message(provider: str) -> str:
+    """Why a provider cannot be chosen right now."""
+    if provider == "ollama":
+        return ollama.describe(ollama.check(force=True)) or "Ollama is not available."
+    return f"No API key for {provider}. Run `etcode keys` in another terminal to add one."
+
+
 def explain_error(error: BaseException, provider: str) -> str:
     """Turn a long provider error into something a person can act on."""
     text = str(error)
     lowered = text.lower()
+    if isinstance(error, ai.PrivacyError):
+        return text
+    if provider == "ollama":
+        if (type(error).__name__ in ("APIConnectionError", "ConnectError", "ConnectionError")
+                or any(m in lowered for m in ("connection refused", "cannot connect", "connection error",
+                                              "failed to establish", "max retries exceeded"))):
+            return (f"Cannot reach Ollama at {config.OLLAMA_API_BASE}. Start it with `ollama serve` "
+                    "(or open the Ollama app), then press the up arrow to resend.")
+        if "not found" in lowered and ("model" in lowered or "pull" in lowered):
+            name = ollama.model_name(config.model_for("ollama"))
+            return f"Ollama does not have the model {name}. Install it with: ollama pull {name}"
     if ai.is_rate_limit(error):
         label = config.PROVIDERS.get(provider, {}).get("label", provider)
         lines = [f"{label} refused the request: rate limit or quota reached."]
@@ -115,17 +141,19 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         if not argument:
             available = config.configured_providers()
             if len(available) < 2:
-                ui.info("Only one provider has a key. Run `etcode keys` in another terminal to add another.")
+                ui.info("Only one provider is available. Run `etcode keys` in another terminal to add a key, or start Ollama.")
             else:
                 agent.provider = ui.pick_provider(provider_options(available), default=agent.provider)
                 ui.info(f"Now using {agent.provider} ({config.model_for(agent.provider)}).")
+                warn_if_model_missing(ui, agent.provider)
         elif argument not in config.PROVIDERS:
-            ui.warn("Usage: /provider openai | gemini | claude")
+            ui.warn("Usage: /provider openai | gemini | claude | ollama")
         elif argument not in config.configured_providers():
-            ui.warn(f"No API key for {argument}. Run `etcode keys` in another terminal to add one.")
+            ui.warn(unavailable_message(argument))
         else:
             agent.provider = argument
             ui.info(f"Now using {argument} ({config.model_for(argument)}).")
+            warn_if_model_missing(ui, argument)
     elif command == "/auto":
         if argument in ("on", "off"):
             agent.auto_approve = argument == "on"
@@ -306,11 +334,13 @@ def main(argv=None) -> int:
 
     configured = config.configured_providers()
     if not configured:
-        ui.warn("No API keys found. Run `etcode keys` to add one, "
+        ui.warn("No AI is available. Run `etcode keys` to add an API key, "
                 "or set OPENAI_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY.")
+        ui.warn(ollama.describe(ollama.check()))
         return 1
     if args.provider and args.provider not in configured:
-        ui.warn(f"No API key for {args.provider}.")
+        ui.warn(unavailable_message(args.provider) if args.provider == "ollama"
+                else f"No API key for {args.provider}.")
         return 1
 
     if interactive:
@@ -321,6 +351,7 @@ def main(argv=None) -> int:
             provider = configured[0]
         else:
             provider = ui.pick_provider(provider_options(configured), default=configured[0])
+    warn_if_model_missing(ui, provider)
     agent = Agent(provider, ws, ui, auto_approve=args.auto, allow_commands=args.allow_commands,
                   streaming=config.STREAM and interactive)
     pending: list[str] = []

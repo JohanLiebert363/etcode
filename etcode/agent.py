@@ -6,6 +6,7 @@ import platform
 
 from . import ai
 from . import config
+from . import rag
 from . import safety
 from . import tools
 
@@ -47,6 +48,10 @@ class Agent:
         self._turn = new_totals()             # current turn
         self.messages: list[dict] = []
         self.changes_applied = 0
+        self._rag_context = ""          # retrieved local code; only ever sent to a local model
+        self._rag_attempted = False     # retrieval runs at most once per user request
+        self._turn_query = ""
+        self._notified: set[str] = set()
 
     # ---- helpers -----------------------------------------------------------
 
@@ -106,6 +111,13 @@ class Agent:
     def run_turn(self, user_text: str) -> None:
         user_message = {"role": "user", "content": user_text}
         self.messages.append(user_message)
+
+        # Local code references are looked up later, in _build_messages, and only if the
+        # provider that answers is a model running on this computer.
+        self._rag_context = ""
+        self._rag_attempted = False
+        self._turn_query = user_text
+
         applied_before = self.changes_applied
         self._turn = new_totals()
         try:
@@ -168,6 +180,48 @@ class Agent:
 
         self.ui.warn(f"Stopped after {config.MAX_STEPS} steps. Send another message to continue.")
 
+    # ---- local code references (RAG) ---------------------------------------
+
+    def _notice_once(self, key: str, text: str) -> None:
+        if key not in self._notified:
+            self._notified.add(key)
+            self.ui.warn(text)
+
+    def _local_context(self) -> str:
+        """Retrieved local code for the CURRENT provider, or "" when it must not get any.
+
+        Privacy rule: only a model running on this computer (Ollama) receives retrieved code.
+        This is decided again for every request, so a switch to a cloud provider in the middle
+        of a turn (rate-limit fallback, /provider) cannot carry the context along."""
+        if not config.can_receive_local_context(self.provider):
+            if self.provider == "ollama" and rag.is_configured():
+                self._notice_once("remote-ollama", "Local code references are not sent because "
+                                  "ETCODE_OLLAMA_API_BASE does not point at this computer.")
+            return ""
+        if not self._rag_attempted:
+            self._rag_attempted = True
+            self._rag_context = self._retrieve(self._turn_query)
+        return self._rag_context
+
+    def _retrieve(self, query: str) -> str:
+        try:
+            matches = rag.search_code(query, limit=3)
+        except rag.RagNotConfigured:
+            return ""            # RAG was never set up: nothing to say
+        except Exception as error:   # RAG must never stop Etcode from working
+            self._notice_once(f"rag:{type(error).__name__}:{error}", f"Local RAG unavailable: {error}")
+            return ""
+        if matches:
+            self.ui.show_note(f"RAG: retrieved {len(matches)} local code references.")
+        return rag.format_context(matches)
+
+    def _build_messages(self) -> list:
+        system_message = self.system_prompt()
+        context = self._local_context()
+        if context:
+            system_message["content"] += "\n\n" + context
+        return [system_message] + self.messages
+
     def _chat_kwargs(self) -> dict:
         return {"effort": self.effort} if self.effort else {}
 
@@ -175,7 +229,7 @@ class Agent:
         """Ask the AI for the next step. Returns (reply, text_was_already_shown).
         On a rate limit, offers to continue with another configured provider."""
         while True:
-            messages = [self.system_prompt()] + self.messages
+            messages = self._build_messages()
             try:
                 if self.streaming:
                     with self.ui.stream_reply() as stream:

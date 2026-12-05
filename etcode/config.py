@@ -42,7 +42,7 @@ def save_settings(updates: dict) -> None:
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     temporary = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".tmp")
     try:
-        temporary.write_text(json.dumps(data, indent=2) + "\\n", encoding="utf-8")
+        temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         if os.name != "nt":
             temporary.chmod(0o600)
         os.replace(temporary, SETTINGS_FILE)

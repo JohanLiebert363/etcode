@@ -103,22 +103,22 @@ def recommend_model(hardware: dict) -> tuple[str, str]:
     """Choose a conservative Qwen2.5-Coder size using available memory when known."""
     ram = hardware.get("ram_gb") or 0
     ram_available = hardware.get("ram_available_gb")
-    usable_ram = min(ram, ram_available) if ram_available else ram
+    usable_ram = min(ram, ram_available) if ram_available is not None else ram
     vram = hardware.get("vram_gb") or 0
     vram_free = hardware.get("vram_free_gb")
-    usable_vram = min(vram, vram_free) if vram_free else vram
+    usable_vram = min(vram, vram_free) if vram_free is not None else vram
     disk = hardware.get("disk_free_gb")
 
-    if usable_vram >= 16 and usable_ram >= 24:
+    if vram >= 16 and usable_vram >= 12 and ram >= 24 and usable_ram >= 12:
         model = "qwen2.5-coder:14b"
-        reason = "Your GPU memory and system RAM should leave room for a 14B quantized model."
-    elif usable_vram >= 8 and usable_ram >= 12:
+        reason = "Your GPU memory and available system RAM should leave room for a 14B quantized model."
+    elif vram >= 8 and usable_vram >= 6 and ram >= 12 and usable_ram >= 6:
         model = "qwen2.5-coder:7b"
-        reason = "A 7B quantized model is a sensible balance for your GPU and RAM."
-    elif usable_ram >= 16:
+        reason = "A 7B quantized model is a sensible balance for your GPU and available RAM."
+    elif ram >= 16 and usable_ram >= 8:
         model = "qwen2.5-coder:7b"
         reason = "You have enough system RAM for a 7B model; without sufficient free GPU memory, expect slower CPU inference."
-    elif usable_ram >= 8:
+    elif ram >= 8 and usable_ram >= 4:
         model = "qwen2.5-coder:3b"
         reason = "A 3B model is a safer fit for your available system RAM."
     else:
@@ -268,7 +268,7 @@ def run_setup(console: Console | None = None) -> bool:
         installed = status.models if status.running else []
         if installed:
             console.print("Installed models: " + ", ".join(installed[:8]))
-        choices = list(dict.fromkeys([model, "qwen2.5-coder:3b",
+        choices = list(dict.fromkeys([model, *installed, "qwen2.5-coder:3b",
                                       "qwen2.5-coder:1.5b", "qwen2.5-coder:14b"]))
         selected = Prompt.ask("Choose a model", choices=choices, default=model)
         if not ollama._is_installed(selected, installed):
@@ -286,8 +286,8 @@ def run_setup(console: Console | None = None) -> bool:
             console.print(f"\n[bold]Downloading {selected}...[/]")
             command = _ollama_command() or "ollama"
             result = subprocess.run([command, "pull", selected], check=False)
-            if result.returncode != 0:
-                console.print("[red]Model download failed. You can retry with ollama pull " + selected + ".[/]")
+            if result.returncode != 0 or not ollama.check(selected, force=True).model_installed:
+                console.print("[red]Model download failed or could not be verified. You can retry with ollama pull " + selected + ".[/]")
                 config.save_settings({"setup_completed": True})
                 return True
 

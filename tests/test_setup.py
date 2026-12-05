@@ -16,7 +16,7 @@ class SetupRecommendationTests(unittest.TestCase):
         self.assertEqual(model, "qwen2.5-coder:14b")
 
     def test_recommends_7b_for_11gb_gpu_and_16gb_ram(self):
-        model, _ = setup.recommend_model({"ram_gb": 16, "ram_available_gb": 14,
+        model, _ = setup.recommend_model({"ram_gb": 16, "ram_available_gb": 10,
                                           "vram_gb": 11, "vram_free_gb": 10,
                                           "disk_free_gb": 50})
         self.assertEqual(model, "qwen2.5-coder:7b")

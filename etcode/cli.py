@@ -17,7 +17,7 @@ from .tools import ToolError, Workspace
 from .ui import ACCENT, HELP_TEXT, TerminalUI
 
 COMMANDS = {"/help", "/exit", "/quit", "/clear", "/provider", "/auto", "/undo", "/status",
-            "/cd", "/ls", "/run", "/stream", "/save", "/load", "/sessions", "/effort", "/skills"}
+            "/cd", "/ls", "/run", "/stream", "/save", "/load", "/sessions", "/effort", "/skills", "/scan", "/plan", "/propose", "/apply"}
 RESERVED = {c[1:] for c in COMMANDS} | {"init"}
 
 INIT_PROMPT = (
@@ -160,6 +160,63 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
             ui.console.print(escape(agent.ws.list_files(argument or ".", max_depth=1)))
         except ToolError as error:
             ui.warn(str(error))
+    elif command == "/scan":
+        from .scanner import ScanError, scan_project
+        try:
+            result = scan_project(argument or agent.ws.root)
+        except ScanError as error:
+            ui.warn(str(error))
+        else:
+            ui.console.print(escape(result.summary()))
+    elif command == "/plan":
+        from .planner import PlanError, make_plan
+        if not argument:
+            ui.warn("Usage: /plan <what you want changed>  (nothing is changed; the plan is only shown)")
+        else:
+            try:
+                plan = make_plan(agent.provider, str(agent.ws.root), argument)
+            except PlanError as error:
+                ui.warn(str(error))
+            except Exception as error:   # model or network failure: report, keep the session
+                ui.warn(f"Planning failed: {explain_error(error, agent.provider)}")
+            else:
+                ui.console.print(escape(plan.render()))
+    elif command == "/propose":
+        from .editor import propose
+        from .planner import PlanError, make_plan
+        if not argument:
+            ui.warn("Usage: /propose <what you want changed>  (shows the diffs; nothing is written)")
+        else:
+            try:
+                plan = make_plan(agent.provider, str(agent.ws.root), argument)
+                if plan.parse_error:
+                    ui.console.print(escape(plan.render()))
+                    agent.pending_proposal = None
+                else:
+                    proposal = propose(agent.provider, agent.ws.root, argument, plan)
+                    agent.pending_proposal = proposal if proposal.changes else None
+                    ui.console.print(escape(proposal.render()))
+            except PlanError as error:
+                ui.warn(str(error))
+            except Exception as error:
+                ui.warn(f"Proposing failed: {explain_error(error, agent.provider)}")
+    elif command == "/apply":
+        from .changes import ApplyError
+        from .editor import apply_proposal
+        proposal = getattr(agent, "pending_proposal", None)
+        if proposal is None:
+            ui.warn("Nothing to apply. Run /propose first.")
+        else:
+            try:
+                result = apply_proposal(agent.ws.root, proposal)
+            except ApplyError as error:
+                ui.warn(f"Not applied: {error}")
+            else:
+                agent.pending_proposal = None
+                note = f"Applied {len(result.written)} file(s): " + ", ".join(result.written)
+                if result.backup_dir:
+                    note += f". Originals kept in {result.backup_dir}"
+                ui.console.print(escape(note))
     elif command == "/run":
         run_user_command(argument, agent, ui, pending)
     elif command == "/stream":

@@ -11,6 +11,9 @@ requires-python = ">=3.10"
 version = "0.5.1"
 dependencies = ["litellm", "rich", "prompt_toolkit", "InquirerPy", "flask", "mcp"]
 
+[project.optional-dependencies]
+rag = ["chromadb", "requests"]
+
 [project.scripts]
 etcode = "etcode.cli:run"
 

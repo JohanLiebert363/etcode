@@ -19,6 +19,10 @@ class MissingKeyError(ValueError):
     pass
 
 
+class OllamaUnavailableError(RuntimeError):
+    """Ollama is not reachable. Retrying does not help, so this is raised straight away."""
+
+
 @dataclass
 class Reply:
     """One answer from the AI. usage = {prompt, completion, estimated, cost} (cost may be None)."""
@@ -33,6 +37,12 @@ def _transient_types() -> tuple:
     names = ("RateLimitError", "ServiceUnavailableError", "Timeout", "APIConnectionError",
              "InternalServerError", "BadGatewayError")
     return tuple(t for t in (getattr(litellm, n, None) for n in names) if isinstance(t, type))
+
+
+def is_connection_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return (type(error).__name__ in ("APIConnectionError", "ConnectError", "ConnectionError")
+            or "connection refused" in text or "failed to establish a new connection" in text)
 
 
 def is_rate_limit(error: Exception) -> bool:
@@ -242,6 +252,11 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
         except Exception as error:
             if shown[0]:
                 raise    # text is already on screen; retrying would print it twice
+            if provider == "ollama" and is_connection_error(error):
+                raise OllamaUnavailableError(
+                    f"Cannot reach Ollama at {config.OLLAMA_API_BASE}. "
+                    "Start it with `ollama serve`, or switch provider with /provider."
+                ) from error
             learned = learn_limit(provider, error) if is_rate_limit(error) else None
             if learned and notify:
                 notify(f"This plan allows {learned[0]} requests per minute. "

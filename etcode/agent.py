@@ -6,6 +6,7 @@ import platform
 
 from . import ai
 from . import config
+from . import rag
 from . import safety
 from . import tools
 
@@ -48,6 +49,7 @@ class Agent:
         self.messages: list[dict] = []
         self.changes_applied = 0
         self._rag_context = ""
+        self._rag_warned = False
 
     # ---- helpers -----------------------------------------------------------
 
@@ -102,28 +104,32 @@ class Agent:
         if dropped:
             self.ui.warn(f"Dropped {dropped} old messages to stay within the context limit.")
 
+    # ---- local RAG ---------------------------------------------------------
+
+    def _retrieve_rag_context(self, user_text: str) -> None:
+        """Look up local code examples once per user request. Only done for a local
+        provider; for a cloud provider nothing is searched and nothing is sent."""
+        self._rag_context = ""
+        if not rag.provider_may_receive_context(self.provider):
+            return
+        try:
+            matches = rag.search_code(user_text, limit=3)
+        except Exception as error:   # RAG is optional: never let it break a turn
+            if not self._rag_warned:
+                self._rag_warned = True
+                self.ui.warn(f"Local RAG unavailable, continuing without it: {error}")
+            return
+        self._rag_context = rag.format_context(matches)
+        if matches:
+            self.ui.show_note(f"RAG: retrieved {len(matches)} local code references.")
+
     # ---- one user turn -----------------------------------------------------
 
     def run_turn(self, user_text: str) -> None:
         user_message = {"role": "user", "content": user_text}
         self.messages.append(user_message)
 
-        # Retrieve local code examples once per user request.
-        self._rag_context = ""
-        try:
-            from .rag import search_code, format_context
-
-            matches = search_code(user_text, limit=3)
-            self._rag_context = format_context(matches)
-
-            if matches:
-                self.ui.show_note(
-                    f"RAG: retrieved {len(matches)} local code references."
-                )
-        except Exception as error:
-            self.ui.warn(
-                f"Local RAG unavailable: {type(error).__name__}: {error}"
-            )
+        self._retrieve_rag_context(user_text)
 
         applied_before = self.changes_applied
         self._turn = new_totals()
@@ -196,10 +202,11 @@ class Agent:
         while True:
             system_message = self.system_prompt()
 
-            if self._rag_context:
-                system_message["content"] += (
-                    "\\n\\n" + self._rag_context
-                )
+            # Checked on every request with the provider in use right now, so a
+            # switch to a cloud provider mid-turn (rate-limit fallback) drops it.
+            rag_text = rag.context_for(self.provider, self._rag_context)
+            if rag_text:
+                system_message["content"] += "\n\n" + rag_text
 
             messages = [system_message] + self.messages
             try:

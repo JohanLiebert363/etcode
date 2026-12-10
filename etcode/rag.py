@@ -5,8 +5,27 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import chromadb
-import requests
+# Privacy rule, enforced in code and not configurable: text retrieved from the
+# local RAG database may only ever be sent to these providers. Cloud providers
+# (OpenAI, Gemini, Claude) must never receive it.
+RAG_ALLOWED_PROVIDERS = frozenset({"ollama"})
+
+EMBED_TIMEOUT = 15   # seconds; a stopped Ollama must not stall every turn
+
+
+class RAGUnavailable(RuntimeError):
+    """Local RAG cannot be used (missing package, missing database, Ollama not running)."""
+
+
+def provider_may_receive_context(provider: str) -> bool:
+    """True only for providers that run on this machine."""
+    return provider in RAG_ALLOWED_PROVIDERS
+
+
+def context_for(provider: str, context: str) -> str:
+    """The single gate between RAG text and a model request.
+    Returns the context for a local provider and an empty string for any other."""
+    return context if context and provider_may_receive_context(provider) else ""
 
 RAG_DB_PATH = Path(
     os.environ.get(
@@ -34,39 +53,58 @@ def get_collection():
     global _client, _collection
 
     if _collection is None:
+        try:
+            import chromadb  # optional: pip install "etcode[rag]"
+        except ImportError as error:
+            raise RAGUnavailable(
+                "chromadb is not installed (pip install \"etcode[rag]\")"
+            ) from error
+
         if not RAG_DB_PATH.exists():
-            raise FileNotFoundError(
+            raise RAGUnavailable(
                 f"RAG database not found: {RAG_DB_PATH}"
             )
 
-        _client = chromadb.PersistentClient(
-            path=str(RAG_DB_PATH)
-        )
-
-        _collection = _client.get_collection(
-            name=COLLECTION_NAME
-        )
+        try:
+            _client = chromadb.PersistentClient(
+                path=str(RAG_DB_PATH)
+            )
+            _collection = _client.get_collection(
+                name=COLLECTION_NAME
+            )
+        except Exception as error:
+            _client = None
+            raise RAGUnavailable(
+                f"could not open collection '{COLLECTION_NAME}': {error}"
+            ) from error
 
     return _collection
 
 
 def embed_query(query: str) -> list[float]:
     """Generate a query embedding locally through Ollama."""
-    response = requests.post(
-        f"{OLLAMA_URL}/api/embed",
-        json={
-            "model": EMBED_MODEL,
-            "input": query
-        },
-        timeout=60
-    )
-    response.raise_for_status()
+    import requests
 
-    data = response.json()
+    try:
+        response = requests.post(
+            f"{OLLAMA_URL}/api/embed",
+            json={
+                "model": EMBED_MODEL,
+                "input": query
+            },
+            timeout=EMBED_TIMEOUT
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (requests.RequestException, ValueError) as error:
+        raise RAGUnavailable(
+            f"Ollama embeddings failed at {OLLAMA_URL}: {error}"
+        ) from error
+
     embeddings = data.get("embeddings")
 
     if not embeddings:
-        raise RuntimeError("Ollama returned no embeddings.")
+        raise RAGUnavailable("Ollama returned no embeddings.")
 
     return embeddings[0]
 

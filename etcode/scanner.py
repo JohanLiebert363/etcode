@@ -15,10 +15,13 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
 
-try:  # Python 3.11+; on 3.10 pyproject parsing is skipped and filenames are still reported
+try:  # Python 3.11+; on 3.10 the tomli package is the same thing
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover - depends on interpreter
-    tomllib = None  # type: ignore[assignment]
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:     # pyproject parsing is skipped and filenames are still reported
+        tomllib = None  # type: ignore[assignment]
 
 
 IGNORED_DIRS = frozenset({

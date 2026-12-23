@@ -1,13 +1,16 @@
 """Everything the user sees and types in the terminal."""
 from __future__ import annotations
 
+import json
 import time
+from contextlib import contextmanager
 
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
+from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
 from rich.prompt import Prompt
 from rich.rule import Rule
 from rich.syntax import Syntax
@@ -41,7 +44,17 @@ HELP_TEXT = """\
 [bold]Commands[/bold]
   /help            show this help
   /clear           forget the conversation
-  /provider [NAME] switch AI: pick from a menu, or name it (openai, gemini, claude)
+  /provider [NAME] switch AI: pick from a menu, or name it (openai, gemini, claude, ollama)
+  /model [NAME]    switch model: menu, or name it (/model claude:claude-opus-5-5, /model default)
+  /ask AI,AI TEXT  several models answer side by side (/ask claude,gemini why is this slow?)
+  /agent NAME TEXT run a specialist: reviewer, debugger, tester, security, architect
+                   /agent lists them, /agent new NAME makes your own
+  /check [COMMAND] run your tests after every change by the AI; /check runs them now, /check off stops
+  /mcp             plug-in tools: /mcp add NAME COMMAND, /mcp remove NAME, /mcp trust|untrust NAME TOOL
+  /agents          what subagents did; /agents on|off, /agents model NAME|same
+  /map             show what the AI is told about this project
+  /compact         replace a long conversation with a summary to free up space
+  /export [FILE]   save the conversation as Markdown
   /stream [on|off] show replies as they are written
   /save [NAME]     save this conversation; /load NAME restores it; /sessions lists them
   /init            have the AI write an ETCODE.md with instructions for this project
@@ -136,6 +149,12 @@ class TerminalUI:
         self.console.print(Markdown(text))
         self.console.print(Rule(style=ACCENT))
 
+    def show_model_answer(self, label: str, text: str) -> None:
+        """One of several side-by-side answers."""
+        self.console.print()
+        self.console.print(Rule(f"[bold {ACCENT}]{escape(label)}[/]", style=ACCENT, align="left"))
+        self.console.print(Markdown(text))
+
     def show_note(self, text: str) -> None:
         self.console.print(Markdown(text), style="dim")
 
@@ -151,11 +170,27 @@ class TerminalUI:
             self.warn(note)
 
     def tool_log(self, name: str, args: dict) -> None:
-        target = args.get("path") or args.get("pattern") or ""
+        target = args.get("path") or args.get("pattern") or args.get("command") or args.get("url") or ""
         self.console.print(f"[dim]  > {escape(name)} {escape(str(target))}[/dim]")
 
     def tool_error(self, text: str) -> None:
         self.console.print(f"[red]    {escape(text)}[/red]")
+
+    def confirm(self, message: str) -> bool:
+        return self.interactive and Prompt.ask(f"[bold {ACCENT}]{escape(message)}[/]", choices=["y", "n"],
+                                               default="n", console=self.console) == "y"
+
+    @contextmanager
+    def download_progress(self, title: str):
+        """Use as `with ui.download_progress(title) as update:` then call update(status, done, total)."""
+        with Progress(TextColumn("{task.description}"), BarColumn(), DownloadColumn(), TransferSpeedColumn(),
+                      console=self.console) as progress:
+            task = progress.add_task(title, total=None)
+
+            def update(status, done, total):
+                if total:      # a model has several parts; show the one being downloaded
+                    progress.update(task, completed=done, total=total)
+            yield update
 
     # ---- commands ----------------------------------------------------------
 
@@ -198,6 +233,29 @@ class TerminalUI:
         note = Prompt.ask("What should the AI do instead? (Enter to skip)", default="",
                           show_default=False, console=self.console)
         return "no", note.strip()
+
+    def confirm_tool(self, server: str, tool: str, args: dict):
+        """A plug-in tool wants to run. Return ("yes" | "no" | "always", note)."""
+        body = Syntax(json.dumps(args, indent=2, ensure_ascii=False), "json", theme="ansi_dark", word_wrap=True)
+        self.console.print(Panel(body, title=f"{escape(server)}: {escape(tool)}", title_align="left", border_style=ACCENT,
+                                 subtitle="plug-in tool (MCP)", subtitle_align="right"))
+        if not self.interactive:
+            self.warn("Not run: no terminal to ask for approval.")
+            return "no", "Approval was not possible in non-interactive mode."
+        self.console.print("[dim]y = run it   n = skip   a = always trust this tool, whatever it is given[/dim]")
+        answer = Prompt.ask(f"[bold {ACCENT}]Run this tool?[/]", choices=["y", "n", "a"], default="n",
+                            console=self.console)
+        if answer != "n":
+            return ("yes" if answer == "y" else "always"), ""
+        note = Prompt.ask("What should the AI do instead? (Enter to skip)", default="",
+                          show_default=False, console=self.console)
+        return "no", note.strip()
+
+    def confirm_site(self, host: str, url: str) -> bool:
+        self.info(f"The AI wants to open {url}")
+        if not self.interactive:
+            self.warn("Not opened: no terminal to ask for approval.")
+        return self.confirm(f"Allow {host} for this session?")
 
     # ---- file changes ------------------------------------------------------
 

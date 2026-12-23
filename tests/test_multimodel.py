@@ -128,6 +128,19 @@ class PaceTests(unittest.TestCase):
         self.assertEqual(call.call_args.kwargs["model"], "openai/other")
 
 
+    def test_local_models_get_more_time(self):
+        import litellm
+        done = NS(choices=[NS(message=NS(content="ok", tool_calls=None))], usage=None)
+        with mock.patch.object(config, "ollama_models", return_value=["qwen3:8b"]), \
+                mock.patch.dict("os.environ", {"OPENAI_API_KEY": "k"}), \
+                mock.patch.object(litellm, "completion", return_value=done) as call:
+            ai.chat("openai", [])
+            ai.chat("ollama", [])
+        times = [c.kwargs["timeout"] for c in call.call_args_list]
+        self.assertEqual(times, [config.REQUEST_TIMEOUT, config.LOCAL_REQUEST_TIMEOUT])
+        self.assertGreater(times[1], times[0])
+
+
 class ParallelTests(unittest.TestCase):
     def test_runs_together_and_keeps_order_and_errors(self):
         barrier = threading.Barrier(2, timeout=5)
@@ -413,6 +426,44 @@ class SubagentTests(Base):
         self.assertFalse(agent.subagents_on)
         self.call(agent, [{"task": "t"}], None)
         cli.handle_command("/agents", agent, ui, [])
+
+
+class UnfinishedReplyTests(Base):
+    def turn(self, *replies):
+        root, agent = make_agent()
+        sent = []
+
+        def chat(provider, messages, **kw):
+            sent.append([dict(m) for m in messages])
+            return replies[min(len(sent), len(replies)) - 1]
+
+        with mock.patch.object(ai, "chat", side_effect=chat):
+            agent.run_turn("go")
+        return agent, sent
+
+    def test_an_empty_reply_is_asked_again_and_not_kept(self):
+        agent, sent = self.turn(reply(""), reply("done"))
+        self.assertEqual(len(sent), 2)
+        self.assertEqual([m["content"] for m in agent.messages], ["go", "done"])
+
+    def test_an_announced_step_is_followed_up(self):
+        agent, sent = self.turn(reply("Let me edit the file:"), reply("done"))
+        self.assertEqual(sent[1][-1], {"role": "user", "content": ai.GO_ON})
+        self.assertEqual([m["role"] for m in agent.messages], ["user", "assistant", "user", "assistant"])
+
+    def test_gives_up_after_two_tries(self):
+        for text in ("", "Next:"):
+            _, sent = self.turn(reply(text))
+            self.assertEqual(len(sent), 1 + ai.MAX_NUDGES)
+
+    def test_normal_replies_are_left_alone(self):
+        _, sent = self.turn(reply("All done."))
+        self.assertEqual(len(sent), 1)
+
+    def test_subagents_do_the_same(self):
+        _, agent = make_agent()
+        with mock.patch.object(ai, "chat", side_effect=[reply(""), reply("REPORT")]):
+            self.assertEqual(subagents.run_jobs(agent, [{"task": "t"}]), ["REPORT"])
 
 
 class FakeOllama(BaseHTTPRequestHandler):

@@ -58,7 +58,8 @@ HELP_TEXT = """\
   /stream [on|off] show replies as they are written
   /save [NAME]     save this conversation; /load NAME restores it; /sessions lists them
   /init            have the AI write an ETCODE.md with instructions for this project
-  /effort [LEVEL]  how hard the AI thinks: low, medium, high, or default (Gemini and OpenAI)
+  /effort [LEVEL]  how hard the AI thinks: low, medium, high (Gemini and OpenAI),
+                   none (local models: no thinking, much faster), or default
   /skills          list skills (reusable prompts); run one with /NAME, make one with /skills new NAME
                    built in: /review /explain /fix /test /commit /plan
   /auto [on|off]   apply file changes without asking (commands still ask)

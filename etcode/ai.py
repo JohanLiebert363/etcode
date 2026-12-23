@@ -12,6 +12,14 @@ from . import config
 MAX_ATTEMPTS = 4
 MAX_WAIT = 90          # never wait longer than this between retries (seconds)
 EFFORT_PROVIDERS = {"openai", "gemini"}   # Claude needs thinking blocks passed back with tools; not supported yet
+
+
+def effort_applies(provider: str, effort: str) -> bool:
+    """Ollama models can only think or not think, so for them "none" is the one level with a meaning.
+    The cloud models do not all accept "none"."""
+    return provider == "ollama" if effort == "none" else provider in EFFORT_PROVIDERS
+
+
 _last_request = [0.0]
 _pace_lock = threading.Lock()      # subagents and /ask send requests from several threads
 _learned: dict[str, int] = {}   # per-minute limits discovered from errors, per provider
@@ -31,6 +39,17 @@ class Reply:
     content: str = ""
     tool_calls: list = field(default_factory=list)
     usage: dict | None = None
+
+
+MAX_NUDGES = 2          # per message
+GO_ON = "You stopped before the task was done. Do what you announced now, with a tool call."
+
+
+def is_unfinished(reply) -> bool:
+    """The reply is empty, or announces a step ("Let me edit the file:") without doing it. Local models do this
+    often: when a tool call is badly written, Ollama drops it and sends only what came before."""
+    text = (getattr(reply, "content", None) or "").strip()
+    return not getattr(reply, "tool_calls", None) and (not text or text.endswith(":"))
 
 
 def _transient_types() -> tuple:
@@ -220,7 +239,7 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
     kwargs = dict(
         model=model,
         messages=messages,
-        timeout=config.REQUEST_TIMEOUT,
+        timeout=config.LOCAL_REQUEST_TIMEOUT if provider == "ollama" else config.REQUEST_TIMEOUT,
         num_retries=0,
     )
 
@@ -231,7 +250,7 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = "auto"
-    if effort and provider in EFFORT_PROVIDERS:
+    if effort and effort_applies(provider, effort):
         kwargs["reasoning_effort"] = effort
     if on_text is not None:
         kwargs["stream"] = True

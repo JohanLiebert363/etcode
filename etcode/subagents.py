@@ -105,6 +105,7 @@ def _research(agent, system: str, number: int, job: dict, target, run: dict, can
         content += f"\n\n[File {path}]\n" + _read_tool(ws, "read_file", json.dumps({"path": path}))
     messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
 
+    nudges = 0
     for step in range(config.SUBAGENT_MAX_STEPS):
         if cancel.is_set():
             return "(cancelled)"
@@ -117,6 +118,11 @@ def _research(agent, system: str, number: int, job: dict, target, run: dict, can
         run["steps"] += 1
         if reply.usage:
             run["usage"].append(reply.usage)
+        if not last and nudges < ai.MAX_NUDGES and ai.is_unfinished(reply):
+            nudges += 1
+            if (reply.content or "").strip():
+                messages += [{"role": "assistant", "content": reply.content}, {"role": "user", "content": ai.GO_ON}]
+            continue
         if last or not reply.tool_calls:
             break
         messages.append({"role": "assistant", "content": reply.content or None, "tool_calls": [

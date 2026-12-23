@@ -52,7 +52,7 @@ def _flag(name: str, default: bool) -> bool:
     return value.strip().lower() not in ("0", "false", "no", "off", "")
 
 
-EFFORT_LEVELS = ("low", "medium", "high")
+EFFORT_LEVELS = ("none", "low", "medium", "high")
 _effort = os.environ.get("ETCODE_EFFORT", "").strip().lower()
 EFFORT = _effort if _effort in EFFORT_LEVELS else None   # how hard the AI thinks (/effort)
 STREAM = _flag("ETCODE_STREAM", True)                # show replies as they are written
@@ -61,6 +61,7 @@ SAFE_COMMANDS = _flag("ETCODE_SAFE_COMMANDS", True)  # run read-only commands wi
 AUTOSAVE = _flag("ETCODE_AUTOSAVE", True)            # save the conversation after each reply
 MAX_INSTRUCTION_CHARS = 20_000                       # size cap for ETCODE.md
 REQUEST_TIMEOUT = _int_env("ETCODE_TIMEOUT", 120)            # seconds per request
+LOCAL_REQUEST_TIMEOUT = _int_env("ETCODE_TIMEOUT", 600)      # a local model can think for minutes before it answers
 MAX_CONTEXT_TOKENS = _int_env("ETCODE_MAX_CONTEXT_TOKENS", 120_000)  # history budget
 MAX_STEPS = _int_env("ETCODE_MAX_STEPS", 25)                  # requests per turn
 WEB = _flag("ETCODE_WEB", True)                      # let the AI open web pages, asking for each site

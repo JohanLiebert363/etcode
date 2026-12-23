@@ -510,16 +510,19 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
             choice = argument.lower()
         elif argument == "":
             choice = ui.pick_option(
-                [("default", "Default (the model decides)"), ("low", "Low: fastest, least thinking"),
+                [("default", "Default (the model decides)")]
+                + ([("none", "None: no thinking, much faster")] if agent.provider == "ollama" else [])
+                + [("low", "Low: fastest, least thinking"),
                  ("medium", "Medium"), ("high", "High: slowest, most thinking")],
                 default=agent.effort or "default", message="Reasoning effort:")
         else:
-            ui.warn("Usage: /effort low | medium | high | default")
+            ui.warn("Usage: /effort none | low | medium | high | default")
             return False
         agent.effort = choice if choice in levels else None
         ui.info("Effort: " + (agent.effort or "default"))
-        if agent.effort and agent.provider not in ai.EFFORT_PROVIDERS:
-            ui.warn(f"{agent.provider} ignores this for now. It works with Gemini and OpenAI.")
+        if agent.effort and not ai.effort_applies(agent.provider, agent.effort):
+            ui.warn(f"{agent.provider} ignores this for now. Low, medium and high work with Gemini and OpenAI, "
+                    "none works with local models.")
     elif command == "/skills":
         sub, _, name = argument.partition(" ")
         if sub.lower() == "new":

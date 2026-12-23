@@ -75,7 +75,7 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 | `/stream on\|off` | show replies as they are written, or only when complete |
 | `/save name`, `/load name`, `/sessions` | save, restore and list conversations |
 | `/init` | have the AI write an `ETCODE.md` for the current project |
-| `/effort` | how hard the AI thinks: low, medium, high or default (menu, or `/effort high`) |
+| `/effort` | how hard the AI thinks: none, low, medium, high or default (menu, or `/effort high`) |
 | `/skills` | list skills; run one with `/name`, create one with `/skills new name` |
 | `/review`, `/explain`, `/fix`, `/test`, `/commit`, `/plan` | built-in skills, see below |
 | `/status`, `/clear`, `/help`, `/exit` | the rest of the commands |
@@ -163,7 +163,7 @@ Project skills override global ones, which override built-in ones. A skill canno
 
 ## Effort
 
-`/effort low|medium|high` sets how much the AI thinks before answering: higher is slower and more careful. `/effort default` lets the model decide, and `ETCODE_EFFORT` sets a starting level. It works with Gemini and OpenAI models that support thinking and is ignored by others. Claude is not supported yet.
+`/effort low|medium|high` sets how much the AI thinks before answering: higher is slower and more careful. `/effort none` turns thinking off for local models, which makes them much faster on a computer without a graphics card. `/effort default` lets the model decide, and `ETCODE_EFFORT` sets a starting level. It works with Gemini and OpenAI models that support thinking and is ignored by others. Claude is not supported yet.
 
 ## Etcode knows your project
 
@@ -221,11 +221,11 @@ If a message fails, press the up arrow to bring it back. Daily limits and unpaid
 |---|---|---|
 | `ETCODE_MODEL_OPENAI` / `_GEMINI` / `_CLAUDE` / `_OLLAMA` | see `etcode/config.py` | model names in LiteLLM format, like `anthropic/claude-sonnet-5-5` |
 | `ETCODE_MAX_CONTEXT_TOKENS` | 120000 | oldest turns are dropped past this size |
-| `ETCODE_TIMEOUT` | 120 | seconds to wait for a reply |
+| `ETCODE_TIMEOUT` | 120 (local models: 600) | seconds to wait for a reply |
 | `ETCODE_MAX_STEPS` | 25 | requests the AI may make in one turn |
 | `ETCODE_REQUESTS_PER_MINUTE` | 0 (off) | space requests out to stay under a provider limit |
 | `ETCODE_KEY_FILE` | user folder | where keys are saved |
-| `ETCODE_EFFORT` | unset | starting effort: `low`, `medium` or `high` |
+| `ETCODE_EFFORT` | unset | starting effort: `none`, `low`, `medium` or `high` |
 | `ETCODE_WEB` | on | `0` stops the AI from opening web pages |
 | `ETCODE_PROJECT_MAP` | on | `0` stops sending the project map |
 | `ETCODE_SUBAGENTS` | on | `0` turns subagents off |

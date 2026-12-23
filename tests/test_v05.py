@@ -154,6 +154,11 @@ class EffortTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", self.sent_kwargs("claude", "high"))
         self.assertNotIn("reasoning_effort", self.sent_kwargs("gemini", None))
 
+    def test_no_thinking_is_for_local_models_only(self):
+        self.assertTrue(ai.effort_applies("ollama", "none"))
+        self.assertFalse(ai.effort_applies("ollama", "high"))
+        self.assertNotIn("reasoning_effort", self.sent_kwargs("gemini", "none"))
+
     def test_agent_passes_effort_only_when_set(self):
         ui, agent = ui_and_agent()
         calls = []

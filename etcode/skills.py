@@ -51,20 +51,23 @@ class Skill:
     source: str      # "built-in", "global" or "project"
 
 
-def parse(text: str) -> tuple[str, str]:
-    """Split an optional '---' header from the prompt. Returns (description, prompt)."""
+def split_header(text: str) -> tuple[dict[str, str], str]:
+    """Split an optional '---' header from the text. Returns ({key: value}, text)."""
     lines = text.lstrip("\ufeff").splitlines()
     if lines and lines[0].strip() == "---":
         for end in range(1, len(lines)):
             if lines[end].strip() == "---":
-                description = ""
-                for line in lines[1:end]:
-                    key, _, value = line.partition(":")
-                    if key.strip().lower() == "description":
-                        description = value.strip()
-                return description, "\n".join(lines[end + 1:]).strip()
+                pairs = (line.partition(":") for line in lines[1:end])
+                header = {key.strip().lower(): value.strip() for key, _, value in pairs}
+                return header, "\n".join(lines[end + 1:]).strip()
     body = text.strip()
-    return (body.splitlines()[0][:70] if body else ""), body
+    return ({"description": body.splitlines()[0][:70]} if body else {}), body
+
+
+def parse(text: str) -> tuple[str, str]:
+    """Returns (description, prompt)."""
+    header, prompt = split_header(text)
+    return header.get("description", ""), prompt
 
 
 def load_all(root: Path, reserved: set[str]) -> dict[str, Skill]:

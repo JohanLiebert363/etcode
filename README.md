@@ -65,6 +65,9 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 | `/provider` | pick another AI from a menu (or type `/provider claude`) |
 | `/model` | pick a model from a menu, or type one: `/model gpt-4o`, `/model ollama:qwen3:8b`, `/model default` |
 | `/ask claude,gemini question` | several models answer at the same time, see below |
+| `/agent reviewer` | run a specialist agent, see below |
+| `/check npm test` | run your tests after every change the AI makes, see below |
+| `/mcp` | connect plug-in tools such as GitHub, databases or a browser, see below |
 | `/agents` | what subagents did and what they cost, see below |
 | `/map` | show what the AI is told about your project |
 | `/compact` | replace a long conversation with a summary to free up space |
@@ -90,6 +93,49 @@ The answers stay in the conversation, so you can go on with any model: "use Gemi
 For broad questions ("how does login work in this project?") the AI can hand off up to 3 research jobs that run at the same time. Each subagent starts with a clean memory: its task, your project instructions and the files it was given. It can only list, search and read files, and sends back a short report, so your main conversation stays small.
 
 `/agents` lists what each one did and its tokens. `/agents model gemini` (or `ollama:qwen3:8b`) uses a cheaper or local model for them, `/agents model same` goes back, and `/agents off` turns them off. Subagents make extra requests, so free plans reach their limits sooner; Etcode spaces the requests out when it knows the limit.
+
+## Specialist agents
+
+| Agent | What it does |
+|---|---|
+| `/agent reviewer` | reviews your uncommitted changes |
+| `/agent debugger the login fails after a restart` | finds the cause of a bug |
+| `/agent tester` | finds what is not tested and which tests to write |
+| `/agent security` | looks for security problems |
+| `/agent architect add dark mode` | plans how to build something in this project |
+
+Agents read files and run read-only git commands, then report. They never change anything. The report stays in the chat, so you can say "fix these" next. The AI can also call them itself when one fits.
+
+`/agent new docs` creates `.etcode/agents/docs.md`, where you describe your own. Add `model: gemini` or `model: ollama:qwen3:8b` to its header to give it its own AI. Agents in your user folder under `agents` work in every project. An agent file that comes with a project cannot move your chat from a local AI to a cloud one. `ETCODE_SAFE_COMMANDS=0` also stops agents from running git.
+
+## Automatic checks
+
+`/check npm test` (or any command) runs your tests each time the AI has changed files. If they fail, the AI sees the output and gets up to 3 tries to fix them. Type `/check` without a command to choose from suggestions, or to run the check now. `/check off` stops it.
+
+The command is saved in your own settings for that folder, never in the project. It runs without asking, so with `/auto on` code the AI just wrote will run before you have seen it; Etcode reminds you of this.
+
+## Plug-in tools (MCP)
+
+[MCP](https://modelcontextprotocol.io) servers give the AI more tools. Add one with the command from its documentation:
+
+```
+/mcp add files npx -y @modelcontextprotocol/server-filesystem .
+/mcp add docs https://example.com/mcp
+```
+
+`/mcp` lists servers and their tools, `/mcp remove files` removes one. Every tool call shows what will be sent and asks first. Press `a` to always trust that one tool, and `/mcp untrust files read_file` to undo that. `/auto` does not cover plug-in tools.
+
+Servers and their keys are in `mcp.json` in your user folder. You can write `${MY_TOKEN}` there to take a key from an environment variable:
+
+```
+{"mcpServers": {"github": {"command": "...", "args": [], "env": {"GITHUB_TOKEN": "${MY_TOKEN}"}}}}
+```
+
+A server is a program that runs on your computer with your permissions, so only add ones you trust. A project cannot add servers. Each tool also makes every request a bit longer, which small local models handle badly. MCP needs Python 3.11 or newer.
+
+## Reading web pages
+
+The AI can open a web page as text, for example documentation you link to. It asks once for each site per session, shows every address it opens, and cannot reach your own computer or local network. It cannot search the web. `ETCODE_WEB=0` turns this off.
 
 ## Skills
 
@@ -180,6 +226,7 @@ If a message fails, press the up arrow to bring it back. Daily limits and unpaid
 | `ETCODE_REQUESTS_PER_MINUTE` | 0 (off) | space requests out to stay under a provider limit |
 | `ETCODE_KEY_FILE` | user folder | where keys are saved |
 | `ETCODE_EFFORT` | unset | starting effort: `low`, `medium` or `high` |
+| `ETCODE_WEB` | on | `0` stops the AI from opening web pages |
 | `ETCODE_PROJECT_MAP` | on | `0` stops sending the project map |
 | `ETCODE_SUBAGENTS` | on | `0` turns subagents off |
 | `ETCODE_SUBAGENT_MAX_STEPS` | 12 | requests one subagent may make |

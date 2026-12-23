@@ -63,6 +63,7 @@ MAX_INSTRUCTION_CHARS = 20_000                       # size cap for ETCODE.md
 REQUEST_TIMEOUT = _int_env("ETCODE_TIMEOUT", 120)            # seconds per request
 MAX_CONTEXT_TOKENS = _int_env("ETCODE_MAX_CONTEXT_TOKENS", 120_000)  # history budget
 MAX_STEPS = _int_env("ETCODE_MAX_STEPS", 25)                  # requests per turn
+WEB = _flag("ETCODE_WEB", True)                      # let the AI open web pages, asking for each site
 PROJECT_MAP = _flag("ETCODE_PROJECT_MAP", True)      # tell the AI about the project in every request (/map)
 PROJECT_MAP_CHARS = 6_000                            # about 1,700 tokens
 PROJECT_MAP_CHARS_LOCAL = 2_000                      # Ollama models often have room for only 4,096 tokens
@@ -141,12 +142,16 @@ def load_settings() -> dict:
 
 
 def save_setting(name: str, value) -> None:
-    path = config_dir() / "settings.json"
+    write_json(config_dir() / "settings.json", {**load_settings(), name: value})
+
+
+def write_json(path: Path, data) -> None:
+    """Replace a file in one step. Only you can read it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump({**load_settings(), name: value}, file)
+            json.dump(data, file, indent=2)
         os.replace(temporary, path)
     except BaseException:
         os.unlink(temporary)

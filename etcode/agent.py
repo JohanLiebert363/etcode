@@ -214,7 +214,7 @@ class Agent:
                       "function": {"name": c.function.name, "arguments": c.function.arguments or "{}"}}
                      for c in raw_calls]
 
-            if nudges < ai.MAX_NUDGES and ai.is_unfinished(reply):
+            if nudges < ai.MAX_NUDGES and ai.is_unfinished(reply, self.provider):
                 nudges += 1
                 self.ui.info("The AI stopped early. Asking it to go on...")
                 if text.strip():       # an empty reply is not worth keeping: just ask again

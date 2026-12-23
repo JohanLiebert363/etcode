@@ -118,7 +118,7 @@ def _research(agent, system: str, number: int, job: dict, target, run: dict, can
         run["steps"] += 1
         if reply.usage:
             run["usage"].append(reply.usage)
-        if not last and nudges < ai.MAX_NUDGES and ai.is_unfinished(reply):
+        if not last and nudges < ai.MAX_NUDGES and ai.is_unfinished(reply, provider):
             nudges += 1
             if (reply.content or "").strip():
                 messages += [{"role": "assistant", "content": reply.content}, {"role": "user", "content": ai.GO_ON}]

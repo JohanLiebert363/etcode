@@ -460,6 +460,18 @@ class UnfinishedReplyTests(Base):
         _, sent = self.turn(reply("All done."))
         self.assertEqual(len(sent), 1)
 
+    def test_announced_steps_without_a_colon(self):
+        for text in ("Let me read the file first.", "It is wrong.\n\nLet me fix that by adding a check.",
+                     "Let\u2019s check the `invoice.py` file."):
+            self.assertTrue(ai.is_unfinished(reply(text), "ollama"), text)
+            self.assertFalse(ai.is_unfinished(reply(text), "claude"), text)
+
+    def test_questions_and_summaries_are_not_pushed_on(self):
+        for text in ("I'll add it if you agree.", "Let me know if I should change more.", "Shall I fix it?",
+                     "I'll wait for your answer before I change it.", "Let me check it. All done: it returns 0.",
+                     "I added the check."):
+            self.assertFalse(ai.is_unfinished(reply(text), "ollama"), text)
+
     def test_subagents_do_the_same(self):
         _, agent = make_agent()
         with mock.patch.object(ai, "chat", side_effect=[reply(""), reply("REPORT")]):

@@ -163,7 +163,7 @@ Project skills override global ones, which override built-in ones. A skill canno
 
 ## Effort
 
-`/effort low|medium|high` sets how much the AI thinks before answering: higher is slower and more careful. `/effort none` turns thinking off for local models, which makes them much faster on a computer without a graphics card. `/effort default` lets the model decide, and `ETCODE_EFFORT` sets a starting level. It works with Gemini and OpenAI models that support thinking and is ignored by others. Claude is not supported yet.
+`/effort low|medium|high` sets how much the AI thinks before answering: higher is slower and more careful. `/effort none` turns thinking off for local models, which makes them much faster on a computer without a graphics card. Some models cannot stop thinking and write their thoughts into the answer instead (`qwen3:4b` does), so leave it on default for those. `/effort default` lets the model decide, and `ETCODE_EFFORT` sets a starting level. It works with Gemini and OpenAI models that support thinking and is ignored by others. Claude is not supported yet.
 
 ## Etcode knows your project
 

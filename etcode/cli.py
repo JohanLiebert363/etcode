@@ -511,7 +511,7 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         elif argument == "":
             choice = ui.pick_option(
                 [("default", "Default (the model decides)")]
-                + ([("none", "None: no thinking, much faster")] if agent.provider == "ollama" else [])
+                + ([("none", "None: no thinking, faster (some models ignore it)")] if agent.provider == "ollama" else [])
                 + [("low", "Low: fastest, least thinking"),
                  ("medium", "Medium"), ("high", "High: slowest, most thinking")],
                 default=agent.effort or "default", message="Reasoning effort:")

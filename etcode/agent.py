@@ -202,7 +202,7 @@ class Agent:
             show(f"This turn: {describe_usage(self._turn)}. Session: {describe_usage(self.usage)}.")
 
     def _loop(self) -> None:
-        nudges = 0
+        retries = 0
         for _ in range(config.MAX_STEPS):
             self._trim()
             reply, streamed = self._ask_model()
@@ -214,11 +214,9 @@ class Agent:
                       "function": {"name": c.function.name, "arguments": c.function.arguments or "{}"}}
                      for c in raw_calls]
 
-            if nudges < ai.MAX_NUDGES and ai.is_unfinished(reply, self.provider):
-                nudges += 1
-                self.ui.info("The AI stopped early. Asking it to go on...")
-                if text.strip():       # an empty reply is not worth keeping: just ask again
-                    self.messages += [{"role": "assistant", "content": text}, {"role": "user", "content": ai.GO_ON}]
+            if retries < ai.MAX_RETRIES_EMPTY and ai.is_empty(reply):
+                retries += 1
+                self.ui.info("The AI sent an empty reply. Asking again...")
                 continue
 
             entry = {"role": "assistant", "content": (text or None) if calls else (text or "(empty reply)")}

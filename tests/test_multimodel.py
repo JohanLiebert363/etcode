@@ -428,7 +428,7 @@ class SubagentTests(Base):
         cli.handle_command("/agents", agent, ui, [])
 
 
-class UnfinishedReplyTests(Base):
+class EmptyReplyTests(Base):
     def turn(self, *replies):
         root, agent = make_agent()
         sent = []
@@ -446,31 +446,14 @@ class UnfinishedReplyTests(Base):
         self.assertEqual(len(sent), 2)
         self.assertEqual([m["content"] for m in agent.messages], ["go", "done"])
 
-    def test_an_announced_step_is_followed_up(self):
-        agent, sent = self.turn(reply("Let me edit the file:"), reply("done"))
-        self.assertEqual(sent[1][-1], {"role": "user", "content": ai.GO_ON})
-        self.assertEqual([m["role"] for m in agent.messages], ["user", "assistant", "user", "assistant"])
-
     def test_gives_up_after_two_tries(self):
-        for text in ("", "Next:"):
+        _, sent = self.turn(reply(""))
+        self.assertEqual(len(sent), 1 + ai.MAX_RETRIES_EMPTY)
+
+    def test_an_announced_step_is_not_pushed_on(self):
+        for text in ("All done.", "Let me read the file first.", "I will delete app.py:"):
             _, sent = self.turn(reply(text))
-            self.assertEqual(len(sent), 1 + ai.MAX_NUDGES)
-
-    def test_normal_replies_are_left_alone(self):
-        _, sent = self.turn(reply("All done."))
-        self.assertEqual(len(sent), 1)
-
-    def test_announced_steps_without_a_colon(self):
-        for text in ("Let me read the file first.", "It is wrong.\n\nLet me fix that by adding a check.",
-                     "Let\u2019s check the `invoice.py` file."):
-            self.assertTrue(ai.is_unfinished(reply(text), "ollama"), text)
-            self.assertFalse(ai.is_unfinished(reply(text), "claude"), text)
-
-    def test_questions_and_summaries_are_not_pushed_on(self):
-        for text in ("I'll add it if you agree.", "Let me know if I should change more.", "Shall I fix it?",
-                     "I'll wait for your answer before I change it.", "Let me check it. All done: it returns 0.",
-                     "I added the check."):
-            self.assertFalse(ai.is_unfinished(reply(text), "ollama"), text)
+            self.assertEqual(len(sent), 1, text)
 
     def test_subagents_do_the_same(self):
         _, agent = make_agent()

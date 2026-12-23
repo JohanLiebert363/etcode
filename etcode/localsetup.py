@@ -144,7 +144,8 @@ def _get_running(ui, base: str) -> bool:
         binary = find_ollama()
         if binary is None:
             ui.warn("Ollama was installed but is not found yet. Open a new terminal and run `etcode local` again."
-                    if installed else f"The installation failed. You can install it from {DOWNLOAD_PAGE} instead.")
+                    if installed else "The installation failed. Fix the problem shown above and run `etcode local` again, "
+                         f"or install Ollama from {DOWNLOAD_PAGE}.")
             return False
     if ollama.is_running(base):      # some installers start it themselves
         return True

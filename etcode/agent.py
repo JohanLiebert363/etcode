@@ -8,6 +8,7 @@ from . import ai
 from . import config
 from . import rag
 from . import safety
+from . import subagents
 from . import tools
 
 
@@ -50,6 +51,9 @@ class Agent:
         self.changes_applied = 0
         self._rag_context = ""
         self._rag_warned = False
+        self.subagents_on = config.SUBAGENTS
+        self.subagent_model: tuple | None = None   # (provider, model or None); None = same AI as the chat
+        self.subagent_runs: list[dict] = []
 
     # ---- helpers -----------------------------------------------------------
 
@@ -74,6 +78,8 @@ class Agent:
             "- Replies are shown as Markdown in a terminal, so keep them short and clear.\n"
             "The user may attach files with @path; their contents appear in the message."
         )
+        if self.subagents_on:
+            base += subagents.MAIN_RULE
         extra = self.instructions()
         if extra:
             base += "\n\nProject instructions from the user (follow them):\n" + extra
@@ -97,7 +103,13 @@ class Agent:
 
     def clear(self) -> None:
         self.messages.clear()
+        self.subagent_runs.clear()
         self.usage = new_totals()
+
+    def record_usage(self, usage: dict | None) -> None:
+        if usage:
+            add_usage(self._turn, usage)
+            add_usage(self.usage, usage)
 
     def _trim(self) -> None:
         self.messages, dropped = ai.trim_history(self.messages, config.MAX_CONTEXT_TOKENS)
@@ -154,10 +166,7 @@ class Agent:
         for _ in range(config.MAX_STEPS):
             self._trim()
             reply, streamed = self._ask_model()
-            usage = getattr(reply, "usage", None)
-            if usage:
-                add_usage(self._turn, usage)
-                add_usage(self.usage, usage)
+            self.record_usage(getattr(reply, "usage", None))
 
             text = getattr(reply, "content", None) or ""
             raw_calls = getattr(reply, "tool_calls", None) or []
@@ -196,6 +205,9 @@ class Agent:
     def _chat_kwargs(self) -> dict:
         return {"effort": self.effort} if self.effort else {}
 
+    def _tool_specs(self) -> list[dict]:
+        return tools.TOOL_SPECS + [subagents.TOOL_SPEC] if self.subagents_on else tools.TOOL_SPECS
+
     def _ask_model(self):
         """Ask the AI for the next step. Returns (reply, text_was_already_shown).
         On a rate limit, offers to continue with another configured provider."""
@@ -212,11 +224,11 @@ class Agent:
             try:
                 if self.streaming:
                     with self.ui.stream_reply() as stream:
-                        reply = ai.chat(self.provider, messages, tools=tools.TOOL_SPECS,
+                        reply = ai.chat(self.provider, messages, tools=self._tool_specs(),
                                         notify=self.ui.warn, on_text=stream.write, **self._chat_kwargs())
                     return reply, stream.shown
                 with self.ui.status("Thinking..."):
-                    reply = ai.chat(self.provider, messages, tools=tools.TOOL_SPECS, notify=self.ui.warn,
+                    reply = ai.chat(self.provider, messages, tools=self._tool_specs(), notify=self.ui.warn,
                                     **self._chat_kwargs())
                 return reply, False
             except Exception as error:
@@ -266,6 +278,8 @@ class Agent:
         return result
 
     def _dispatch(self, name: str, args: dict) -> str:
+        if name == "run_subagents" and self.subagents_on:
+            return subagents.run(self, args.get("tasks"))
         allowed = tools.ALLOWED_ARGS.get(name)
         if allowed is None:
             raise tools.ToolError(f"Unknown tool: {name}")

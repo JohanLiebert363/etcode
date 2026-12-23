@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ MAX_ATTEMPTS = 4
 MAX_WAIT = 90          # never wait longer than this between retries (seconds)
 EFFORT_PROVIDERS = {"openai", "gemini"}   # Claude needs thinking blocks passed back with tools; not supported yet
 _last_request = [0.0]
+_pace_lock = threading.Lock()      # subagents and /ask send requests from several threads
 _learned: dict[str, int] = {}   # per-minute limits discovered from errors, per provider
 
 
@@ -107,13 +109,15 @@ def retry_delay(error: Exception, attempt: int) -> float | None:
 def _pace(notify, provider: str | None = None) -> None:
     """Optional spacing between requests (ETCODE_REQUESTS_PER_MINUTE) for low-quota plans."""
     per_minute = config.REQUESTS_PER_MINUTE or _learned.get(provider, 0)
-    if per_minute > 0:
-        wait = _last_request[0] + 60.0 / per_minute - time.monotonic()
-        if wait > 1 and notify:
-            notify(f"Pacing requests to stay under {per_minute} per minute. Waiting {wait:.0f}s...")
-        if wait > 0:
-            time.sleep(wait)
-    _last_request[0] = time.monotonic()
+    with _pace_lock:     # reserve a slot, then wait for it without blocking the others
+        now = time.monotonic()
+        start = max(now, _last_request[0] + 60.0 / per_minute) if per_minute > 0 else now
+        _last_request[0] = max(_last_request[0], start)
+    wait = start - now
+    if wait > 1 and notify:
+        notify(f"Pacing requests to stay under {per_minute} per minute. Waiting {wait:.0f}s...")
+    if wait > 0:
+        time.sleep(wait)
 
 
 def _get(obj, name):
@@ -193,9 +197,9 @@ def finish_usage(reply: Reply, model: str, messages: list) -> Reply:
 
 
 def chat(provider: str, messages: list, tools: list | None = None, notify=None, on_text=None,
-         effort: str | None = None) -> Reply:
+         effort: str | None = None, model: str | None = None) -> Reply:
     """Send one request and return a Reply. With on_text, the answer is streamed:
-    on_text(piece) is called as text arrives."""
+    on_text(piece) is called as text arrives. model replaces the provider's usual model."""
     if provider not in config.PROVIDERS:
         raise ValueError(f"Unknown provider: {provider}")
 
@@ -212,7 +216,7 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
     litellm.drop_params = True
     litellm.suppress_debug_info = True
 
-    model = config.model_for(provider)
+    model = model or config.model_for(provider)
     kwargs = dict(
         model=model,
         messages=messages,
@@ -255,7 +259,7 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
             if provider == "ollama" and is_connection_error(error):
                 raise OllamaUnavailableError(
                     f"Cannot reach Ollama at {config.OLLAMA_API_BASE}. "
-                    "Start it with `ollama serve`, or switch provider with /provider."
+                    "Start it with `ollama serve` (or `etcode local`), or switch provider with /provider."
                 ) from error
             learned = learn_limit(provider, error) if is_rate_limit(error) else None
             if learned and notify:

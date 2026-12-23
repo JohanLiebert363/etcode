@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
+from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
 from rich.prompt import Prompt
 from rich.rule import Rule
 from rich.syntax import Syntax
@@ -41,7 +43,12 @@ HELP_TEXT = """\
 [bold]Commands[/bold]
   /help            show this help
   /clear           forget the conversation
-  /provider [NAME] switch AI: pick from a menu, or name it (openai, gemini, claude)
+  /provider [NAME] switch AI: pick from a menu, or name it (openai, gemini, claude, ollama)
+  /model [NAME]    switch model: menu, or name it (/model claude:claude-opus-5-5, /model default)
+  /ask AI,AI TEXT  several models answer side by side (/ask claude,gemini why is this slow?)
+  /agents          what subagents did; /agents on|off, /agents model NAME|same
+  /compact         replace a long conversation with a summary to free up space
+  /export [FILE]   save the conversation as Markdown
   /stream [on|off] show replies as they are written
   /save [NAME]     save this conversation; /load NAME restores it; /sessions lists them
   /init            have the AI write an ETCODE.md with instructions for this project
@@ -136,6 +143,12 @@ class TerminalUI:
         self.console.print(Markdown(text))
         self.console.print(Rule(style=ACCENT))
 
+    def show_model_answer(self, label: str, text: str) -> None:
+        """One of several side-by-side answers."""
+        self.console.print()
+        self.console.print(Rule(f"[bold {ACCENT}]{escape(label)}[/]", style=ACCENT, align="left"))
+        self.console.print(Markdown(text))
+
     def show_note(self, text: str) -> None:
         self.console.print(Markdown(text), style="dim")
 
@@ -156,6 +169,22 @@ class TerminalUI:
 
     def tool_error(self, text: str) -> None:
         self.console.print(f"[red]    {escape(text)}[/red]")
+
+    def confirm(self, message: str) -> bool:
+        return self.interactive and Prompt.ask(f"[bold {ACCENT}]{escape(message)}[/]", choices=["y", "n"],
+                                               default="n", console=self.console) == "y"
+
+    @contextmanager
+    def download_progress(self, title: str):
+        """Use as `with ui.download_progress(title) as update:` then call update(status, done, total)."""
+        with Progress(TextColumn("{task.description}"), BarColumn(), DownloadColumn(), TransferSpeedColumn(),
+                      console=self.console) as progress:
+            task = progress.add_task(title, total=None)
+
+            def update(status, done, total):
+                if total:      # a model has several parts; show the one being downloaded
+                    progress.update(task, completed=done, total=total)
+            yield update
 
     # ---- commands ----------------------------------------------------------
 

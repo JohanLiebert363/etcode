@@ -1,7 +1,7 @@
 # Etcode
 
 
-An AI coding assistant for your terminal. It works with OpenAI, Gemini, and Claude, and can read and change files in the folder you run it from. You approve every change first.
+An AI coding assistant for your terminal. It works with OpenAI, Gemini, Claude, and local models on your own computer (Ollama), and can read and change files in the folder you run it from. You approve every change first.
 <img width="1218" height="612" alt="Screenshot 2026-11-05 231259" src="https://github.com/user-attachments/assets/e2357b1e-30a4-4f00-a236-3b352a48dc58" />
 
 ## Install
@@ -38,6 +38,16 @@ etcode
 
 You can also set `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` instead of using the page.
 
+## Free local AI (no key needed)
+
+```
+etcode local
+```
+
+This sets up an AI that runs on your own computer with [Ollama](https://ollama.com). It checks whether Ollama is installed and offers to install it, suggests a model that fits your computer's memory, downloads it and tests it. It asks before installing or downloading anything. To get a specific model, name it: `etcode local qwen3:8b`.
+
+Then start with `etcode -p ollama`. Local models are slower and weaker than the cloud ones, and small ones may struggle to edit files. If a local model forgets things in long conversations, start Ollama with a larger memory for text, for example `OLLAMA_CONTEXT_LENGTH=16384`.
+
 ## Using it
 
 | Do this | To get this |
@@ -53,6 +63,11 @@ You can also set `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` inst
 | `/undo` | undo the last file change |
 | `/auto on` | apply changes without asking (`/auto off` to stop) |
 | `/provider` | pick another AI from a menu (or type `/provider claude`) |
+| `/model` | pick a model from a menu, or type one: `/model gpt-4o`, `/model ollama:qwen3:8b`, `/model default` |
+| `/ask claude,gemini question` | several models answer at the same time, see below |
+| `/agents` | what subagents did and what they cost, see below |
+| `/compact` | replace a long conversation with a summary to free up space |
+| `/export [file]` | save the conversation as Markdown in the project folder |
 | `/stream on\|off` | show replies as they are written, or only when complete |
 | `/save name`, `/load name`, `/sessions` | save, restore and list conversations |
 | `/init` | have the AI write an `ETCODE.md` for the current project |
@@ -61,7 +76,19 @@ You can also set `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` inst
 | `/review`, `/explain`, `/fix`, `/test`, `/commit`, `/plan` | built-in skills, see below |
 | `/status`, `/clear`, `/help`, `/exit` | the rest of the commands |
 
-Options: `etcode --continue` (or `-c`) picks up your last conversation, `etcode --allow-commands` lets the AI run commands without asking (risky), `etcode -w FOLDER` works on another folder, `etcode -p openai|gemini|claude` skips the provider question, `etcode --auto` starts with auto-approve on, `etcode --version`.
+Options: `etcode --continue` (or `-c`) picks up your last conversation, `etcode --allow-commands` lets the AI run commands without asking (risky), `etcode -w FOLDER` works on another folder, `etcode -p openai|gemini|claude|ollama` skips the provider question, `etcode --auto` starts with auto-approve on, `etcode --version`.
+
+## Several models in one chat
+
+`/ask claude,gemini how should I fix this?` sends the question and the conversation so far to both models at once and shows each answer with its name. Use `/ask all ...` for every AI you have set up, or name a model: `/ask claude,ollama:qwen3:8b ...`. Up to 5 can answer at once.
+
+The answers stay in the conversation, so you can go on with any model: "use Gemini's idea and fix it". In `/ask` the models only write text. They cannot open or change files, so attach what they need with `@file`. Everything in the conversation goes to every model you ask, and each answer uses tokens from its own provider.
+
+## Subagents
+
+For broad questions ("how does login work in this project?") the AI can hand off up to 3 research jobs that run at the same time. Each subagent starts with a clean memory: its task, your project instructions and the files it was given. It can only list, search and read files, and sends back a short report, so your main conversation stays small.
+
+`/agents` lists what each one did and its tokens. `/agents model gemini` (or `ollama:qwen3:8b`) uses a cheaper or local model for them, `/agents model same` goes back, and `/agents off` turns them off. Subagents make extra requests, so free plans reach their limits sooner; Etcode spaces the requests out when it knows the limit.
 
 ## Skills
 
@@ -139,13 +166,16 @@ If a message fails, press the up arrow to bring it back. Daily limits and unpaid
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ETCODE_MODEL_OPENAI` / `_GEMINI` / `_CLAUDE` | see `etcode/config.py` | model names in LiteLLM format, like `anthropic/claude-sonnet-5-5` |
+| `ETCODE_MODEL_OPENAI` / `_GEMINI` / `_CLAUDE` / `_OLLAMA` | see `etcode/config.py` | model names in LiteLLM format, like `anthropic/claude-sonnet-5-5` |
 | `ETCODE_MAX_CONTEXT_TOKENS` | 120000 | oldest turns are dropped past this size |
 | `ETCODE_TIMEOUT` | 120 | seconds to wait for a reply |
 | `ETCODE_MAX_STEPS` | 25 | requests the AI may make in one turn |
 | `ETCODE_REQUESTS_PER_MINUTE` | 0 (off) | space requests out to stay under a provider limit |
 | `ETCODE_KEY_FILE` | user folder | where keys are saved |
 | `ETCODE_EFFORT` | unset | starting effort: `low`, `medium` or `high` |
+| `ETCODE_SUBAGENTS` | on | `0` turns subagents off |
+| `ETCODE_SUBAGENT_MAX_STEPS` | 12 | requests one subagent may make |
+| `ETCODE_OLLAMA_API_BASE` | `http://localhost:11434` | where Ollama runs |
 | `ETCODE_STREAM` | on | `0` shows replies only when complete |
 | `ETCODE_AUTO_FALLBACK` | off | `1` switches AI on a rate limit without asking |
 | `ETCODE_SAFE_COMMANDS` | on | `0` asks before every command |

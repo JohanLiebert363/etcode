@@ -10,14 +10,15 @@ from rich.markup import escape
 
 import time
 
-from . import __version__, ai, config, sessions, skills
-from .agent import Agent, describe_usage
+from . import __version__, ai, config, multi, ollama, sessions, skills, transcript
+from .agent import Agent, add_usage, describe_usage, new_totals
 from .attach import expand_mentions
 from .tools import ToolError, Workspace
 from .ui import ACCENT, HELP_TEXT, TerminalUI
 
 COMMANDS = {"/help", "/exit", "/quit", "/clear", "/provider", "/auto", "/undo", "/status",
-            "/cd", "/ls", "/run", "/stream", "/save", "/load", "/sessions", "/effort", "/skills", "/scan", "/plan", "/propose", "/apply"}
+            "/cd", "/ls", "/run", "/stream", "/save", "/load", "/sessions", "/effort", "/skills", "/scan", "/plan", "/propose", "/apply",
+            "/model", "/ask", "/agents", "/compact", "/export"}
 RESERVED = {c[1:] for c in COMMANDS} | {"init"}
 
 INIT_PROMPT = (
@@ -35,6 +36,8 @@ def parse_args(argv=None):
     keys = commands.add_parser("keys", help="open the page where you save your API keys")
     keys.add_argument("--port", type=int, default=5000)
     keys.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    local = commands.add_parser("local", help="set up an AI that runs on your own computer (Ollama)")
+    local.add_argument("model", nargs="?", help="model to download, like qwen3:8b (default: choose from a list)")
     parser.add_argument("-w", "--workspace", default=".", help="folder the AI may read and change (default: current folder)")
     parser.add_argument("-p", "--provider", choices=list(config.PROVIDERS), help="skip the provider question")
     parser.add_argument("-c", "--continue", dest="continue_", action="store_true",
@@ -96,6 +99,104 @@ def run_user_command(command: str, agent: Agent, ui: TerminalUI, pending: list) 
     ui.info("This output will be sent with your next message.")
 
 
+def model_command(argument: str, agent: Agent, ui: TerminalUI) -> None:
+    if argument.lower() == "default":
+        config.MODEL_OVERRIDES.pop(agent.provider, None)
+        ui.info(f"Now using {agent.provider} ({config.model_for(agent.provider)}).")
+        return
+    if not argument:
+        def short(provider):
+            return f"{provider}:{config.model_for(provider).split('/', 1)[-1]}"
+
+        ready = config.configured_providers()
+        values = [short(name) for name in ready]
+        values += [f"ollama:{name}" for name in config.ollama_models()]
+        options = [(value, value) for value in dict.fromkeys(values)]
+        if not options:
+            ui.warn("No AI is ready. Run `etcode keys` or `etcode local` in another terminal.")
+            return
+        ui.info("For a model that is not listed, type /model NAME or /model provider:NAME.")
+        current = short(agent.provider)
+        argument = ui.pick_option(options, default=current if agent.provider in ready else None, message="Model:")
+    # A name without "provider:" belongs to the current provider. Ollama names contain colons too.
+    if argument.split(":", 1)[0].lower() not in config.PROVIDERS:
+        argument = f"{agent.provider}:{argument}"
+    try:
+        provider, model = config.parse_model_ref(argument)
+    except ValueError as error:
+        ui.warn(str(error))
+        return
+    if provider not in config.configured_providers():
+        ui.warn(f"{provider} is not ready. {config.how_to_set_up(provider)}")
+        return
+    if provider == "ollama" and model:
+        name = model.split("/", 1)[1]
+        if not ollama.has_model(name, config.ollama_models()):
+            ui.warn(f"{name} is not downloaded. Run `etcode local {name}` in another terminal first.")
+            return
+    if model:
+        config.MODEL_OVERRIDES[provider] = model
+    agent.provider = provider
+    ui.info(f"Now using {provider} ({config.model_for(provider)}).")
+
+
+def ask_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) -> None:
+    try:
+        targets, question = multi.parse_targets(argument)
+    except ValueError as error:
+        ui.warn(str(error))
+        return
+    question, attached, notes = expand_mentions(question, agent.ws)
+    ui.show_attachments(attached, notes)
+    if pending:
+        question += "\n\n" + "\n\n".join(pending)
+    spent = dict(agent.usage)
+    try:
+        multi.ask(agent, targets, question)
+    except KeyboardInterrupt:
+        ui.warn("Cancelled.")
+        return
+    except multi.AskError as error:
+        ui.warn(str(error))
+        return
+    pending.clear()
+    ui.show_usage(f"This question: {agent.usage['prompt'] - spent['prompt']:,} in, "
+                  f"{agent.usage['completion'] - spent['completion']:,} out. Session: {describe_usage(agent.usage)}.")
+    autosave(agent, ui)
+
+
+def agents_command(argument: str, agent: Agent, ui: TerminalUI) -> None:
+    word, _, name = argument.partition(" ")
+    word, name = word.lower(), name.strip()
+    if word in ("on", "off") and not name:
+        agent.subagents_on = word == "on"
+    elif word == "model" and name:
+        try:
+            target = None if name.lower() == "same" else config.parse_model_ref(name)
+        except ValueError as error:
+            ui.warn(str(error))
+            return
+        if target and target[0] not in config.configured_providers():
+            ui.warn(f"{target[0]} is not ready. {config.how_to_set_up(target[0])}")
+            return
+        agent.subagent_model = target
+    elif argument:
+        ui.warn("Usage: /agents  |  /agents on|off  |  /agents model claude|provider:model|same")
+        return
+    using = multi.label(agent.subagent_model) if agent.subagent_model else "the same AI as the chat"
+    ui.info(f"Subagents are {'ON' if agent.subagents_on else 'OFF'} and use {using}.")
+    if argument:
+        return
+    if not agent.subagent_runs:
+        ui.info("None have run yet. The AI starts them for broad research, or ask it to.")
+    for number, entry in enumerate(agent.subagent_runs, 1):
+        totals = new_totals()
+        for usage in entry["usage"]:
+            add_usage(totals, usage)
+        ui.info(f"{number}. [{entry['status']}] {' '.join(entry['task'].split())[:80]}\n"
+                f"   {entry['model']}, {entry['steps']} steps, {describe_usage(totals)}")
+
+
 def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bool:
     """Run a slash command. Returns True when the program should exit."""
     command, _, argument = text.partition(" ")
@@ -115,17 +216,44 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         if not argument:
             available = config.configured_providers()
             if len(available) < 2:
-                ui.info("Only one provider has a key. Run `etcode keys` in another terminal to add another.")
+                ui.info("Only one provider is ready. Run `etcode keys` (cloud) or `etcode local` (your computer) "
+                        "in another terminal to add another.")
             else:
                 agent.provider = ui.pick_provider(provider_options(available), default=agent.provider)
                 ui.info(f"Now using {agent.provider} ({config.model_for(agent.provider)}).")
         elif argument not in config.PROVIDERS:
             ui.warn("Usage: /provider openai | gemini | claude | ollama")
         elif argument not in config.configured_providers():
-            ui.warn(f"No API key for {argument}. Run `etcode keys` in another terminal to add one.")
+            ui.warn(f"{argument} is not ready. {config.how_to_set_up(argument)}")
         else:
             agent.provider = argument
             ui.info(f"Now using {argument} ({config.model_for(argument)}).")
+    elif command == "/model":
+        model_command(argument, agent, ui)
+    elif command == "/ask":
+        ask_command(argument, agent, ui, pending)
+    elif command == "/agents":
+        agents_command(argument, agent, ui)
+    elif command == "/compact":
+        try:
+            with ui.status("Summarising..."):
+                before, after = transcript.compact(agent)
+        except KeyboardInterrupt:
+            ui.warn("Cancelled. The conversation was kept.")
+        except transcript.TranscriptError as error:
+            ui.warn(str(error))
+        except Exception as error:   # model or network failure: report, keep the session
+            ui.warn(f"Not compacted: {explain_error(error, agent.provider)}")
+        else:
+            autosave(agent, ui)
+            ui.info(f"Compacted from about {before:,} to {after:,} tokens.")
+    elif command == "/export":
+        try:
+            path = transcript.export(agent, argument)
+        except (transcript.TranscriptError, ToolError) as error:
+            ui.warn(str(error))
+        else:
+            ui.info(f"Saved {agent.ws.rel(path)}. It includes anything you pasted into this conversation.")
     elif command == "/auto":
         if argument in ("on", "off"):
             agent.auto_approve = argument == "on"
@@ -354,6 +482,13 @@ def main(argv=None) -> int:
         return 0
     interactive = sys.stdin.isatty()
     ui = TerminalUI(interactive)
+    if args.command == "local":
+        from . import localsetup
+        try:
+            return localsetup.run(ui, args.model)
+        except KeyboardInterrupt:
+            ui.warn("Stopped. Run `etcode local` again to continue; finished downloads are kept.")
+            return 130
 
     try:
         ws = Workspace(args.workspace)
@@ -363,11 +498,11 @@ def main(argv=None) -> int:
 
     configured = config.configured_providers()
     if not configured:
-        ui.warn("No API keys found. Run `etcode keys` to add one, "
-                "or set OPENAI_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY.")
+        ui.warn("No AI is ready. Run `etcode keys` to add an API key (or set OPENAI_API_KEY, GEMINI_API_KEY or "
+                "ANTHROPIC_API_KEY), or run `etcode local` for a free AI on your own computer.")
         return 1
     if args.provider and args.provider not in configured:
-        ui.warn(f"No API key for {args.provider}.")
+        ui.warn(f"{args.provider} is not ready. {config.how_to_set_up(args.provider)}")
         return 1
 
     if interactive:
@@ -428,7 +563,7 @@ def main(argv=None) -> int:
                 ui.warn(f"Unknown command {first_word}. Type /help for commands or /skills for skills.")
                 continue
             text = expanded
-        elif first_word in COMMANDS and "\n" not in text:
+        elif first_word in COMMANDS and ("\n" not in text or first_word == "/ask"):
             if handle_command(text, agent, ui, pending):
                 return 0
             continue

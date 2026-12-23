@@ -18,7 +18,7 @@ from .ui import ACCENT, HELP_TEXT, TerminalUI
 
 COMMANDS = {"/help", "/exit", "/quit", "/clear", "/provider", "/auto", "/undo", "/status",
             "/cd", "/ls", "/run", "/stream", "/save", "/load", "/sessions", "/effort", "/skills", "/scan", "/plan", "/propose", "/apply",
-            "/model", "/ask", "/agents", "/compact", "/export"}
+            "/model", "/ask", "/agents", "/compact", "/export", "/map"}
 RESERVED = {c[1:] for c in COMMANDS} | {"init"}
 
 INIT_PROMPT = (
@@ -234,6 +234,10 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         ask_command(argument, agent, ui, pending)
     elif command == "/agents":
         agents_command(argument, agent, ui)
+    elif command == "/map":
+        agent.refresh_project_map()
+        text = agent.project_map(agent.provider).strip()
+        ui.console.print(escape(text or "No project map: the folder is empty, or ETCODE_PROJECT_MAP=0 is set."))
     elif command == "/compact":
         try:
             with ui.status("Summarising..."):

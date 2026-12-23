@@ -66,6 +66,7 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 | `/model` | pick a model from a menu, or type one: `/model gpt-4o`, `/model ollama:qwen3:8b`, `/model default` |
 | `/ask claude,gemini question` | several models answer at the same time, see below |
 | `/agents` | what subagents did and what they cost, see below |
+| `/map` | show what the AI is told about your project |
 | `/compact` | replace a long conversation with a summary to free up space |
 | `/export [file]` | save the conversation as Markdown in the project folder |
 | `/stream on\|off` | show replies as they are written, or only when complete |
@@ -117,6 +118,12 @@ Project skills override global ones, which override built-in ones. A skill canno
 ## Effort
 
 `/effort low|medium|high` sets how much the AI thinks before answering: higher is slower and more careful. `/effort default` lets the model decide, and `ETCODE_EFFORT` sets a starting level. It works with Gemini and OpenAI models that support thinking and is ignored by others. Claude is not supported yet.
+
+## Etcode knows your project
+
+With every message, the AI gets a short map of the project: the start of the README, languages, dependencies, commands from `package.json` or the Makefile, and what the main files define. It can go straight to the right file instead of exploring first. The map is updated every turn and is part of what your AI provider receives, using up to about 1,700 tokens per request (less for local models). Secret files are left out. Type `/map` to see it, or set `ETCODE_PROJECT_MAP=0` to turn it off.
+
+The map says what is where. For rules and habits, such as how you like code written, add an `ETCODE.md`:
 
 ## Project instructions (ETCODE.md)
 
@@ -173,6 +180,7 @@ If a message fails, press the up arrow to bring it back. Daily limits and unpaid
 | `ETCODE_REQUESTS_PER_MINUTE` | 0 (off) | space requests out to stay under a provider limit |
 | `ETCODE_KEY_FILE` | user folder | where keys are saved |
 | `ETCODE_EFFORT` | unset | starting effort: `low`, `medium` or `high` |
+| `ETCODE_PROJECT_MAP` | on | `0` stops sending the project map |
 | `ETCODE_SUBAGENTS` | on | `0` turns subagents off |
 | `ETCODE_SUBAGENT_MAX_STEPS` | 12 | requests one subagent may make |
 | `ETCODE_OLLAMA_API_BASE` | `http://localhost:11434` | where Ollama runs |

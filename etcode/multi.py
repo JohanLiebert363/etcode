@@ -51,6 +51,8 @@ def ask(agent, targets, question: str) -> None:
     system = SYSTEM_PROMPT
     if agent.instructions():
         system += "\n\nProject instructions from the user (follow them):\n" + agent.instructions()
+    agent.refresh_project_map()
+    systems = {provider: system + agent.project_map(provider) for provider, _ in targets}
     history, _ = ai.trim_history(transcript.flatten(agent.messages + [{"role": "user", "content": question}]),
                                  config.MAX_CONTEXT_TOKENS)
 
@@ -59,7 +61,7 @@ def ask(agent, targets, question: str) -> None:
         kwargs = {"model": model} if model else {}
         if agent.effort:
             kwargs["effort"] = agent.effort
-        return lambda cancel: ai.chat(provider, [{"role": "system", "content": system}] + history,
+        return lambda cancel: ai.chat(provider, [{"role": "system", "content": systems[provider]}] + history,
                                       notify=lambda text: agent.ui.warn(f"{provider}: {text}"), **kwargs)
 
     answers: dict[int, str] = {}

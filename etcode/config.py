@@ -63,6 +63,9 @@ MAX_INSTRUCTION_CHARS = 20_000                       # size cap for ETCODE.md
 REQUEST_TIMEOUT = _int_env("ETCODE_TIMEOUT", 120)            # seconds per request
 MAX_CONTEXT_TOKENS = _int_env("ETCODE_MAX_CONTEXT_TOKENS", 120_000)  # history budget
 MAX_STEPS = _int_env("ETCODE_MAX_STEPS", 25)                  # requests per turn
+PROJECT_MAP = _flag("ETCODE_PROJECT_MAP", True)      # tell the AI about the project in every request (/map)
+PROJECT_MAP_CHARS = 6_000                            # about 1,700 tokens
+PROJECT_MAP_CHARS_LOCAL = 2_000                      # Ollama models often have room for only 4,096 tokens
 SUBAGENTS = _flag("ETCODE_SUBAGENTS", True)          # let the AI hand off research (/agents)
 SUBAGENT_MAX_STEPS = max(1, _int_env("ETCODE_SUBAGENT_MAX_STEPS", 12))   # requests per subagent
 REQUESTS_PER_MINUTE = _int_env("ETCODE_REQUESTS_PER_MINUTE", 0)  # 0 = no pacing

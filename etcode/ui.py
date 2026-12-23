@@ -47,6 +47,7 @@ HELP_TEXT = """\
   /model [NAME]    switch model: menu, or name it (/model claude:claude-opus-5-5, /model default)
   /ask AI,AI TEXT  several models answer side by side (/ask claude,gemini why is this slow?)
   /agents          what subagents did; /agents on|off, /agents model NAME|same
+  /map             show what the AI is told about this project
   /compact         replace a long conversation with a summary to free up space
   /export [FILE]   save the conversation as Markdown
   /stream [on|off] show replies as they are written

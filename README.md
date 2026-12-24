@@ -54,6 +54,7 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 |---|---|
 | Enter | send your message |
 | Alt+Enter (or Ctrl+J) | add a new line |
+| `/` | opens a menu of commands and skills; keep typing to narrow it, Tab or the arrow keys pick, Enter fills it in and Enter again sends |
 | Paste anything | big pastes show as `[Pasted text #1: N lines]` and the full text is sent |
 | `@path/to/file` | attach that file's contents |
 | `cat big.txt \| etcode` | send a huge input without the prompt |
@@ -71,6 +72,7 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 | `/mcp` | connect plug-in tools such as GitHub, databases or a browser, see below |
 | `/agents` | what subagents did and what they cost, see below |
 | `/map` | show what the AI is told about your project |
+| `/context` | show what fills the AI's memory (messages, files, tools, project map) and how much room is left |
 | `/compact` | replace a long conversation with a summary to free up space |
 | `/export [file]` | save the conversation as Markdown in the project folder |
 | `/stream on\|off` | show replies as they are written, or only when complete |

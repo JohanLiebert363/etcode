@@ -62,6 +62,18 @@ def has_model(name: str, installed: list[str]) -> bool:
     return name in installed or tagged in installed
 
 
+def context_length(base: str, model: str) -> int | None:
+    """Tokens a loaded model has room for. None when it is not loaded or Ollama does not say."""
+    try:
+        with _open(base, "/api/ps") as response:
+            for entry in json.loads(response.read()).get("models") or []:
+                if has_model(model, [entry.get("name")]):
+                    return entry.get("context_length") or None
+    except (OllamaError, OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
 def pull(base: str, model: str, on_progress=None) -> None:
     """Download a model. on_progress(status, completed_bytes, total_bytes) is called as it goes."""
     finished = False

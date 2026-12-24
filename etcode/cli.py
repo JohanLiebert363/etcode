@@ -13,17 +13,47 @@ from rich.markup import escape
 
 import time
 
-from . import (__version__, agents, ai, checks, config, mcp_tools, multi, ollama, sessions, skills, subagents,
+from . import (__version__, agents, ai, checks, config, context, mcp_tools, multi, ollama, sessions, skills, subagents,
                team, transcript)
 from .agent import Agent, add_usage, describe_usage, new_totals
 from .attach import expand_mentions
 from .tools import ToolError, Workspace
 from .ui import ACCENT, HELP_TEXT, TerminalUI
 
-COMMANDS = {"/help", "/exit", "/quit", "/clear", "/provider", "/auto", "/undo", "/status",
-            "/cd", "/ls", "/run", "/stream", "/save", "/load", "/sessions", "/effort", "/skills", "/scan", "/plan", "/propose", "/apply",
-            "/model", "/ask", "/agents", "/compact", "/export", "/map",
-            "/agent", "/check", "/mcp", "/team"}
+COMMANDS = {   # name -> what the / menu says about it
+    "/help": "show all commands",
+    "/ask": "several models answer side by side",
+    "/team": "planner, builder, critic and boss do a task",
+    "/agent": "run a specialist, such as reviewer or debugger",
+    "/agents": "what subagents did, and their settings",
+    "/model": "switch model",
+    "/provider": "switch AI",
+    "/effort": "how hard the AI thinks",
+    "/context": "what fills the AI's memory",
+    "/compact": "replace the conversation with a summary",
+    "/clear": "forget the conversation",
+    "/status": "provider, workspace and token use",
+    "/map": "what the AI is told about this project",
+    "/check": "run your tests after every change",
+    "/plan": "plan a change without making it",
+    "/propose": "show the diffs for a change",
+    "/apply": "apply the last proposal",
+    "/undo": "undo the last file change",
+    "/auto": "apply file changes without asking",
+    "/skills": "list or make reusable prompts",
+    "/mcp": "plug-in tools",
+    "/scan": "scan the project",
+    "/cd": "change the working folder",
+    "/ls": "list files",
+    "/run": "run a shell command yourself",
+    "/save": "save this conversation",
+    "/load": "restore a saved conversation",
+    "/sessions": "list saved conversations",
+    "/export": "save the conversation as Markdown",
+    "/stream": "show replies as they are written",
+    "/exit": "quit",
+    "/quit": "quit",
+}
 RESERVED = {c[1:] for c in COMMANDS} | {"init"}
 
 INIT_PROMPT = (
@@ -419,6 +449,10 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         agent.refresh_project_map()
         text = agent.project_map(agent.provider).strip()
         ui.console.print(escape(text or "No project map: the folder is empty, or ETCODE_PROJECT_MAP=0 is set."))
+    elif command == "/context":
+        with ui.status("Measuring..."):
+            text = context.report(agent, pending)
+        ui.console.print(escape(text), highlight=False)
     elif command == "/compact":
         try:
             with ui.status("Summarising..."):
@@ -617,6 +651,15 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
     return False
 
 
+def menu_commands(agent: Agent) -> dict[str, str]:
+    """Everything the / menu offers: commands, /init and skills."""
+    found = {name: about for name, about in COMMANDS.items() if name != "/quit"}
+    found["/init"] = "write an ETCODE.md for this project"
+    for skill in skills.load_all(agent.ws.root, RESERVED).values():
+        found[f"/{skill.name}"] = skill.description
+    return found
+
+
 def expand_skill(text: str, agent: Agent, ui: TerminalUI):
     """If text is /skillname [details], return the prompt to send. Returns None if it is not a skill."""
     first, _, args = text.partition(" ")
@@ -732,7 +775,7 @@ def main(argv=None) -> int:
             ui.warn(f"{error} Starting a new conversation.")
 
     ui.console.print(f"\n[bold {ACCENT}]Using:[/] {provider} ({escape(config.model_for(provider))})")
-    ui.info("Enter sends. Alt+Enter adds a line. @file attaches a file. !command runs a command. /help lists commands.")
+    ui.info("Enter sends. Alt+Enter adds a line. @file attaches a file. !command runs a command. / shows the commands.")
 
     def toolbar() -> str:
         auto = "auto-approve ON" if agent.auto_approve else "changes need approval"
@@ -740,7 +783,7 @@ def main(argv=None) -> int:
 
     while True:
         try:
-            text = ui.read_input(toolbar).strip()
+            text = ui.read_input(toolbar, menu_commands(agent)).strip()
         except (EOFError, KeyboardInterrupt):
             ui.console.print(f"\n[bold {ACCENT}]Goodbye![/]")
             return 0

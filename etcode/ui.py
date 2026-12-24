@@ -37,6 +37,8 @@ HELP_TEXT = """\
   Alt+Enter        new line (Ctrl+J also works)
   Paste            any amount of text is fine and nothing is sent until you press Enter.
                    Big pastes show as [Pasted text #1: N lines]; the full text is sent.
+  /                opens a menu of commands: keep typing to narrow it, Tab or the arrow keys pick,
+                   Enter fills it in, Enter again sends
   @path/to/file    attach a file's contents to your message
   etcode --continue   pick up your last conversation
   cat big.txt | etcode      send a very large input without the prompt
@@ -55,6 +57,7 @@ HELP_TEXT = """\
   /mcp             plug-in tools: /mcp add NAME COMMAND, /mcp remove NAME, /mcp trust|untrust NAME TOOL
   /agents          what subagents did; /agents on|off, /agents model NAME|same
   /map             show what the AI is told about this project
+  /context         what fills the AI's memory and how much room is left
   /compact         replace a long conversation with a summary to free up space
   /export [FILE]   save the conversation as Markdown
   /stream [on|off] show replies as they are written
@@ -319,20 +322,43 @@ class TerminalUI:
             style=style,
         ).execute()
 
-    def read_input(self, toolbar=None) -> str:
+    def read_input(self, toolbar=None, commands=None) -> str:
         """Multi-line prompt. Enter sends, Alt+Enter adds a line. Big pastes are collapsed to a
-        label while typing (redrawing thousands of lines freezes the terminal) and expanded on send."""
+        label while typing (redrawing thousands of lines freezes the terminal) and expanded on send.
+        Typing / opens a menu of commands ({"/name": description})."""
         if self._session is None:
             from prompt_toolkit import PromptSession
+            from prompt_toolkit.application import get_app
+            from prompt_toolkit.filters import Condition
             from prompt_toolkit.keys import Keys
             from prompt_toolkit.key_binding import KeyBindings
             from prompt_toolkit.styles import Style
 
+            from .complete import CommandCompleter, is_command_start, matches
+
             keys = KeyBindings()
+            self._completer = CommandCompleter()
+            typing_command = Condition(lambda: is_command_start(get_app().current_buffer.text))
 
             @keys.add("enter")
             def _send(event):
-                event.current_buffer.validate_and_handle()
+                buffer = event.current_buffer
+                menu = buffer.complete_state
+                picked = menu.current_completion if menu else None
+                if picked is None and menu and buffer.text.lower() not in self._completer.commands:
+                    picked = next(iter(menu.completions), None)     # /sta + Enter means the first match
+                if picked:    # fill it in only: the command may need text, and /clear should not run by a slip
+                    buffer.apply_completion(picked)
+                    buffer.insert_text(" ")
+                else:
+                    buffer.validate_and_handle()
+
+            @keys.add("backspace", filter=typing_command)
+            def _backspace(event):     # deleting closes the menu, so open it again
+                buffer = event.current_buffer
+                buffer.delete_before_cursor(event.arg)
+                if matches(buffer.text, self._completer.commands):
+                    buffer.start_completion(select_first=False)
 
             @keys.add("escape", "enter")
             @keys.add("c-j")
@@ -355,10 +381,19 @@ class TerminalUI:
                 message=[("fg:#ff8c00 bold", "> ")],
                 multiline=True,
                 key_bindings=keys,
+                completer=self._completer,
+                complete_while_typing=typing_command,   # also keeps the menu's empty lines away otherwise
                 prompt_continuation=lambda width, line, wrap: "  ",
-                style=Style.from_dict({"bottom-toolbar": "noreverse fg:#8a7a6a bg:default"}),
+                style=Style.from_dict({
+                    "bottom-toolbar": "noreverse fg:#8a7a6a bg:default",
+                    "completion-menu.completion": "fg:#efb679 bg:#2a2420",
+                    "completion-menu.completion.current": "noreverse bold fg:#1a1410 bg:#ff8c00",
+                    "completion-menu.meta.completion": "fg:#a09080 bg:#2a2420",
+                    "completion-menu.meta.completion.current": "noreverse fg:#1a1410 bg:#efb679",
+                }),
                 mouse_support=False,
             )
+        self._completer.commands = commands or {}
         self.console.print()
         self.console.print(Rule(style=BOLD))
         text = self._session.prompt(bottom_toolbar=toolbar)

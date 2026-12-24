@@ -28,6 +28,15 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(self.calls(f"{MKDIR}\n{MKDIR}"), ("", want * 2))
         self.assertEqual(self.calls(f"I will make it:\n```json\n{MKDIR}\n```"), ("I will make it:", want))
 
+    def test_file_text_between_backticks(self):
+        code = 'package main\n\nfunc main() {\n\tfmt.Println("a\\n", `raw`)\n}'
+        call = '{\n  "name": "read_file",\n  "arguments": {\n    "path": "a.go",\n    "content": `' + code + '`\n  }\n}'
+        want = [("read_file", {"path": "a.go", "content": code})]
+        self.assertEqual(self.calls(call), ("", want))
+        self.assertEqual(self.calls(f"Let's create it.\n\n```json\n{call}\n```"), ("Let's create it.", want))
+        for text in ("Use `x`, then `y`.", '{"name": "read_file", "arguments": {"path": `a}}', '{"a": `b`}'):
+            self.assertEqual(self.calls(text), (text, []))
+
     def test_other_text_is_left_alone(self):
         for text in ("", "Hello", '{"name": "Ann", "arguments": {}}', '{"name": "run_command"}', "[]", "3", '"x"',
                      f"Write {MKDIR} to call it", '```json\n{"name": "etcode", "version": 1}\n```',

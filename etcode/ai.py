@@ -200,8 +200,13 @@ def finish_usage(reply: Reply, model: str, messages: list) -> Reply:
 _CALL_BLOCK = re.compile(r"<tool_call>\s*(.*?)\s*(?:</tool_call>|\Z)|```\w*\s*\n(.*?)\n?\s*```", re.DOTALL)
 
 
+# A value between backticks, as in JavaScript. It ends at a backtick that is followed by the next key or the end.
+_BACKTICKS = re.compile(r':\s*`(.*?)`(?=\s*(?:,\s*"\w+"\s*:|\}\s*(?:[},\]]|\Z)))', re.DOTALL)
+
+
 def _read_calls(text: str, names: set[str]) -> list[tuple[str, str]] | None:
     """[(name, arguments as JSON)] when the text is nothing but calls of known tools, otherwise None."""
+    text = _BACKTICKS.sub(lambda match: ": " + json.dumps(match.group(1)), text)
     decoder, found, position = json.JSONDecoder(strict=False), [], 0
     text = re.sub(r"\A\s*(?:\d+[.)]|[-*])\s+(?=[{\[])", "", text).strip()      # "1. {...}": a call as a list item
     while position < len(text):

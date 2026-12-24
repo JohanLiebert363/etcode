@@ -65,6 +65,7 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 | `/provider` | pick another AI from a menu (or type `/provider claude`) |
 | `/model` | pick a model from a menu, or type one: `/model gpt-4o`, `/model ollama:qwen3:8b`, `/model default` |
 | `/ask claude,gemini question` | several models answer at the same time, see below |
+| `/team build a todo app` | a planner, builder, critic and boss do one task together, see below |
 | `/agent reviewer` | run a specialist agent, see below |
 | `/check npm test` | run your tests after every change the AI makes, see below |
 | `/mcp` | connect plug-in tools such as GitHub, databases or a browser, see below |
@@ -87,6 +88,26 @@ Options: `etcode --continue` (or `-c`) picks up your last conversation, `etcode 
 `/ask claude,gemini how should I fix this?` sends the question and the conversation so far to both models at once and shows each answer with its name. Use `/ask all ...` for every AI you have set up, or name a model: `/ask claude,ollama:qwen3:8b ...`. Up to 5 can answer at once.
 
 The answers stay in the conversation, so you can go on with any model: "use Gemini's idea and fix it". In `/ask` the models only write text. They cannot open or change files, so attach what they need with `@file`. Everything in the conversation goes to every model you ask, and each answer uses tokens from its own provider.
+
+## A team for one task
+
+`/team write a script that renames my photos by date` passes one task through four roles. Each one reads everything written so far:
+
+1. **Planner** makes a short plan
+2. **Builder** does the work
+3. **Critic** lists the mistakes
+4. **Boss** fixes them and writes the final answer
+
+The AI you are chatting with does the work, and a different AI is the critic when you have one: Claude, Claude Code, OpenAI or Gemini, in that order. Claude Code only has to be installed and signed in (the `claude` command); it needs no API key. Type `/team` alone to see who does what, and choose for yourself like this:
+
+```
+/team critic=claude-code builder=ollama:qwen2.5-coder:7b your task
+/team planner=architect critic=security your task
+```
+
+The planner and the critic can also be a specialist agent (see below), which can read your files. The others only see the task, the project map and what you attach with `@file`, not the earlier conversation. If an AI fails, another one from the same team takes over. When you chat with a local AI, Etcode asks before it sends the work to a cloud critic you did not name.
+
+The team only writes text. The final answer stays in the chat, so say "apply this" to change files, with the usual approval. A task makes at least four requests. What Claude Code uses is not in Etcode's token count. A local model needs enough context for the whole log, see `OLLAMA_CONTEXT_LENGTH` above.
 
 ## Subagents
 

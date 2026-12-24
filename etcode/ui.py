@@ -1,7 +1,9 @@
 """Everything the user sees and types in the terminal."""
 from __future__ import annotations
 
+import io
 import json
+import os
 import time
 from contextlib import contextmanager
 
@@ -15,6 +17,8 @@ from rich.prompt import Prompt
 from rich.rule import Rule
 from rich.syntax import Syntax
 from rich.text import Text
+
+from . import config, livebox
 
 ACCENT = "dark_orange"
 MAX_DIFF_LINES = 150
@@ -33,10 +37,13 @@ ETCODE_ASCII = """
 
 HELP_TEXT = """\
 [bold]Typing[/bold]
-  Enter            send your message
+  Enter            send your message (while the AI works: send it after this reply)
+  Ctrl+C           stop the AI while it works
   Alt+Enter        new line (Ctrl+J also works)
   Paste            any amount of text is fine and nothing is sent until you press Enter.
                    Big pastes show as [Pasted text #1: N lines]; the full text is sent.
+  /                opens a menu of commands: keep typing to narrow it, Tab or the arrow keys pick,
+                   Enter fills it in, Enter again sends
   @path/to/file    attach a file's contents to your message
   etcode --continue   pick up your last conversation
   cat big.txt | etcode      send a very large input without the prompt
@@ -55,15 +62,16 @@ HELP_TEXT = """\
   /mcp             plug-in tools: /mcp add NAME COMMAND, /mcp remove NAME, /mcp trust|untrust NAME TOOL
   /agents          what subagents did; /agents on|off, /agents model NAME|same
   /map             show what the AI is told about this project
+  /context         what fills the AI's memory and how much room is left
   /compact         replace a long conversation with a summary to free up space
   /export [FILE]   save the conversation as Markdown
-  /stream [on|off] show replies as they are written
+  /stream \\[on|off] show replies as they are written
   /save [NAME]     save this conversation; /load NAME restores it; /sessions lists them
   /init            have the AI write an ETCODE.md with instructions for this project
   /effort [LEVEL]  how hard the AI thinks: low, medium, high, or default (Gemini and OpenAI)
   /skills          list skills (reusable prompts); run one with /NAME, make one with /skills new NAME
                    built in: /review /explain /fix /test /commit /plan
-  /auto [on|off]   apply file changes without asking (commands still ask)
+  /auto \\[on|off]   apply file changes without asking (commands still ask)
   /undo            undo the last file change
   /cd FOLDER       change the folder the AI works in
   /ls [FOLDER]     list files
@@ -73,16 +81,76 @@ HELP_TEXT = """\
   /exit            quit"""
 
 
+MENU_ROWS = 8      # room made above the input for the / menu
+
+
+def _pin_to_bottom(session, menu_open, preview, status, queued) -> None:
+    """Keep the input on the last lines of the terminal: free rows go above it, not below, so the / menu
+    opens upwards and the input does not move. Adds the line above the input too, and what is shown while
+    the AI works: preview() is the end of its reply, status() the spinner, queued() the waiting messages."""
+    from prompt_toolkit.filters import Condition, is_done
+    from prompt_toolkit.formatted_text import ANSI
+    from prompt_toolkit.layout import (ConditionalContainer, Dimension, FloatContainer, FormattedTextControl,
+                                       Window, walk)
+
+    def block(text, style="", ansi=False):
+        def height():
+            lines = text().count("\n") + 1
+            return Dimension(min=0, preferred=lines, max=lines)
+        control = FormattedTextControl(lambda: ANSI(text()) if ansi else text())
+        return ConditionalContainer(Window(control, height=height, style=style),
+                                    filter=~is_done & Condition(lambda: bool(text())))
+
+    window = session.layout.current_window
+    area = next((c for c in walk(session.layout.container) if isinstance(c, FloatContainer)), None)
+    line = Window(height=1, char="\u2500", style="class:input-line")
+    spacer = Window(height=lambda: Dimension(min=0, preferred=MENU_ROWS if menu_open() else 0))
+    area.content.children[:0] = [block(preview, ansi=True), ConditionalContainer(spacer, filter=~is_done),
+                                 block(status, "class:status"), block(queued, "class:queued"), line]
+    window.dont_extend_height = lambda: True
+
+
+class _Status:
+    """A spinner: next to the input box when that can stay on screen, otherwise on its own."""
+
+    def __init__(self, ui, text: str):
+        self.ui, self.text = ui, text
+        self._box = self._alone = None
+
+    def start(self) -> None:
+        self._box = self.ui._show_box()
+        if self._box:
+            self._box.statuses.append(self)
+        else:
+            self._alone = self.ui.console.status(f"[bold {ACCENT}]{escape(self.text)}[/]", spinner="dots")
+            self._alone.start()
+
+    def stop(self) -> None:
+        if self._alone:
+            self._alone.stop()
+        elif self._box and self in self._box.statuses:
+            self._box.statuses.remove(self)
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop()
+        return False
+
+
 class _StreamView:
-    """Shows the AI's text while it is being written. A spinner runs until the first word."""
+    """Shows the AI's text while it is being written. A spinner runs until the first word. With the input
+    box on screen, the end of the text is shown above the box and the whole reply is printed when complete."""
 
     def __init__(self, ui):
         self.ui = ui
         self.text = ""
         self.shown = False
         self._status = ui.status("Thinking...")
-        self._live = None
-        self._last_draw = 0.0
+        self._live = self._box = None
+        self._next_draw = 0.0
 
     def __enter__(self):
         self._status.start()
@@ -92,24 +160,41 @@ class _StreamView:
         if not self.shown:
             self.shown = True
             self._status.stop()
-            self.ui.console.print()
-            self.ui.console.print(Rule(f"[bold {ACCENT}]ETCODE[/]", style=ACCENT, align="left"))
-            self._live = Live(Markdown(""), console=self.ui.console, refresh_per_second=10,
-                              vertical_overflow="visible")
-            self._live.start()
+            self._box = self.ui._box
+            if self._box:
+                self._status = self.ui.status("Writing...")
+                self._status.start()
+            else:
+                self._title()
+                self._live = Live(Markdown(""), console=self.ui.console, refresh_per_second=10,
+                                  vertical_overflow="visible")
+                self._live.start()
         self.text += piece
-        now = time.monotonic()
-        if now - self._last_draw > 0.1:       # re-parsing Markdown on every word would be slow
+        started = time.monotonic()
+        if started < self._next_draw:       # re-parsing Markdown on every word would be slow
+            return
+        if self._box:
+            self._box.preview = self.ui._last_lines(self.text)
+        else:
             self._live.update(Markdown(self.text))
-            self._last_draw = now
+        now = time.monotonic()
+        self._next_draw = now + max(0.1, 4 * (now - started))    # long replies are drawn less often
+
+    def _title(self) -> None:
+        self.ui.console.print()
+        self.ui.console.print(Rule(f"[bold {ACCENT}]ETCODE[/]", style=ACCENT, align="left"))
 
     def __exit__(self, *exc):
-        if self._live is not None:
+        self._status.stop()
+        if self._box:
+            self._box.preview = ""
+            self._title()
+            self.ui.console.print(Markdown(self.text))
+        elif self._live:
             self._live.update(Markdown(self.text))
             self._live.stop()
+        if self.shown:
             self.ui.console.print(Rule(style=ACCENT))
-        else:
-            self._status.stop()
         return False
 
 
@@ -120,6 +205,12 @@ class TerminalUI:
         self._session = None
         self._pastes: dict[str, str] = {}
         self._paste_count = 0
+        self._working = False              # the AI is busy, so the input box may stay on screen
+        self._box: livebox.LiveBox | None = None
+        self._box_failed = False
+        self._interrupted = False          # Ctrl+C was pressed in the box
+        self._queue: list[str] = []        # messages sent while the AI was busy
+        self._draft = ""                   # typed but not sent yet
 
     # ---- output ------------------------------------------------------------
 
@@ -132,7 +223,7 @@ class TerminalUI:
         self.console.print(Rule(style=ACCENT))
 
     def status(self, text: str):
-        return self.console.status(f"[bold {ACCENT}]{escape(text)}[/]", spinner="dots")
+        return _Status(self, text)
 
     def info(self, text: str) -> None:
         self.console.print(f"[dim]{escape(text)}[/dim]")
@@ -179,7 +270,7 @@ class TerminalUI:
         self.console.print(f"[red]    {escape(text)}[/red]")
 
     def confirm(self, message: str) -> bool:
-        return self.interactive and Prompt.ask(f"[bold {ACCENT}]{escape(message)}[/]", choices=["y", "n"],
+        return self.interactive and self._ask(f"[bold {ACCENT}]{escape(message)}[/]", choices=["y", "n"],
                                                default="n", console=self.console) == "y"
 
     @contextmanager
@@ -228,11 +319,11 @@ class TerminalUI:
         if not self.interactive:
             self.warn("Not run: no terminal to ask for approval. Use --allow-commands to allow commands.")
             return "no", "Approval was not possible in non-interactive mode."
-        answer = Prompt.ask(f"[bold {ACCENT}]Run this command?[/]", choices=["y", "n"], default="n",
+        answer = self._ask(f"[bold {ACCENT}]Run this command?[/]", choices=["y", "n"], default="n",
                             console=self.console)
         if answer == "y":
             return "yes", ""
-        note = Prompt.ask("What should the AI do instead? (Enter to skip)", default="",
+        note = self._ask("What should the AI do instead? (Enter to skip)", default="",
                           show_default=False, console=self.console)
         return "no", note.strip()
 
@@ -245,11 +336,11 @@ class TerminalUI:
             self.warn("Not run: no terminal to ask for approval.")
             return "no", "Approval was not possible in non-interactive mode."
         self.console.print("[dim]y = run it   n = skip   a = always trust this tool, whatever it is given[/dim]")
-        answer = Prompt.ask(f"[bold {ACCENT}]Run this tool?[/]", choices=["y", "n", "a"], default="n",
+        answer = self._ask(f"[bold {ACCENT}]Run this tool?[/]", choices=["y", "n", "a"], default="n",
                             console=self.console)
         if answer != "n":
             return ("yes" if answer == "y" else "always"), ""
-        note = Prompt.ask("What should the AI do instead? (Enter to skip)", default="",
+        note = self._ask("What should the AI do instead? (Enter to skip)", default="",
                           show_default=False, console=self.console)
         return "no", note.strip()
 
@@ -278,16 +369,88 @@ class TerminalUI:
             self.warn("Not applied: no terminal to ask for approval. Use --auto to allow changes.")
             return "no", "Approval was not possible in non-interactive mode."
         self.console.print("[dim]y = apply   n = skip   a = apply this and all later changes[/dim]")
-        answer = Prompt.ask(f"[bold {ACCENT}]Apply this change?[/]", choices=["y", "n", "a"],
+        answer = self._ask(f"[bold {ACCENT}]Apply this change?[/]", choices=["y", "n", "a"],
                             default="n", console=self.console)
         if answer == "y":
             return "yes", ""
         if answer == "a":
             self.warn("Auto-approve is on for this session. Use /undo to revert changes.")
             return "always", ""
-        note = Prompt.ask("What should the AI do instead? (Enter to skip)", default="",
+        note = self._ask("What should the AI do instead? (Enter to skip)", default="",
                           show_default=False, console=self.console)
         return "no", note.strip()
+
+    # ---- the input box while the AI works ----------------------------------
+
+    @contextmanager
+    def working(self):
+        """Use around everything the AI does for one message. The input box comes back with the first
+        spinner. What you send in it waits for the next read_input; after Ctrl+C or an error it goes
+        back into the box instead, because it may no longer fit."""
+        self._working, self._interrupted, finished = True, False, False
+        try:
+            yield
+            finished = True
+        finally:
+            self._working = False
+            try:
+                self._hide_box()
+            finally:
+                if self._queue and (self._interrupted or not finished):
+                    self._draft = "\n".join(self._queue + ([self._draft] if self._draft else []))
+                    self._queue.clear()
+
+    def _show_box(self):
+        """The box, or None when it cannot be on screen now."""
+        if self._box or not self._working or self._box_failed:
+            return self._box
+        if (not config.LIVE_INPUT or self._session is None or not self.console.is_terminal
+                or self.console.legacy_windows or os.environ.get("TERM") == "dumb"):
+            return None
+        self._box = livebox.LiveBox(self._session, self._draft)
+        if not self._box.start():
+            self._box, self._box_failed = None, True
+        return self._box
+
+    def _hide_box(self) -> None:
+        if self._box:
+            try:
+                self._box.stop()
+            finally:
+                self._draft, self._box = self._box.draft, None
+
+    def _stop_from_box(self) -> None:
+        self._interrupted = True
+        livebox.interrupt_main()
+
+    def _queue_text(self) -> str:
+        shown = [f"  Next: {' '.join(text.split())[:self.console.width - 10]}" for text in self._queue[-3:]]
+        more = [f"  and {len(self._queue) - 3} before that"] if len(self._queue) > 3 else []
+        return "\n".join(more + shown)
+
+    def _last_lines(self, text: str) -> str:
+        """The end of a Markdown text as it will look, as much as fits above the box."""
+        width, height = self.console.size
+        page = Console(file=io.StringIO(), width=width, force_terminal=True, legacy_windows=False,
+                       color_system=self.console.color_system)
+        page.print(Rule(f"[bold {ACCENT}]ETCODE[/]", style=ACCENT, align="left"))
+        page.print(Markdown(text, hyperlinks=False))
+        return "\n".join(page.file.getvalue().rstrip("\n").split("\n")[-max(3, height - 12):])
+
+    @contextmanager
+    def _keyboard(self):
+        """Take the keyboard for a question. If you are typing a message, the question waits until you pause,
+        so that the message does not become the answer."""
+        if self._box:
+            with self.status("Waiting for you to stop typing: there is a question"):
+                self._box.wait_until_not_typing()
+            self._hide_box()
+            livebox.flush_keyboard()
+        yield
+
+    def _ask(self, *args, **kwargs) -> str:
+        with self._keyboard():
+            return Prompt.ask(*args, **kwargs)
 
     # ---- input -------------------------------------------------------------
 
@@ -304,35 +467,73 @@ class TerminalUI:
             from InquirerPy.base.control import Choice
             from InquirerPy.utils import get_style
         except ImportError:
-            typed = Prompt.ask(f"[bold {ACCENT}]{escape(message)}[/]", choices=[v or "stop" for v, _ in options],
+            typed = self._ask(f"[bold {ACCENT}]{escape(message)}[/]", choices=[v or "stop" for v, _ in options],
                                default=default or options[0][0], console=self.console)
             return "" if typed == "stop" else typed
 
         style = get_style({"question": "#efb679", "questionmark": "#ff8c00", "pointer": "#ff8c00 bold",
                            "answer": "#ff8c00 bold", }, style_override=False)
-        return inquirer.select(
+        menu = inquirer.select(
             message=message,
             choices=[Choice(value=value, name=label) for value, label in options],
             default=default,
             pointer=">",
             instruction="(arrow keys, Enter to confirm)",
             style=style,
-        ).execute()
+        )
+        with self._keyboard():
+            return menu.execute()
 
-    def read_input(self, toolbar=None) -> str:
+    def read_input(self, toolbar=None, commands=None) -> str:
         """Multi-line prompt. Enter sends, Alt+Enter adds a line. Big pastes are collapsed to a
-        label while typing (redrawing thousands of lines freezes the terminal) and expanded on send."""
+        label while typing (redrawing thousands of lines freezes the terminal) and expanded on send.
+        Typing / opens a menu of commands ({"/name": description}). Messages that were sent while the AI
+        was busy are returned first."""
         if self._session is None:
             from prompt_toolkit import PromptSession
+            from prompt_toolkit.application import get_app
+            from prompt_toolkit.filters import Condition
             from prompt_toolkit.keys import Keys
             from prompt_toolkit.key_binding import KeyBindings
             from prompt_toolkit.styles import Style
 
+            from .complete import CommandCompleter, is_command_start, matches
+
             keys = KeyBindings()
+            self._completer = CommandCompleter()
+            busy = Condition(lambda: self._box is not None)
+            typing_command = Condition(lambda: is_command_start(get_app().current_buffer.text))
 
             @keys.add("enter")
             def _send(event):
-                event.current_buffer.validate_and_handle()
+                buffer = event.current_buffer
+                menu = buffer.complete_state
+                picked = menu.current_completion if menu else None
+                if picked is None and menu and buffer.text.lower() not in self._completer.commands:
+                    picked = next(iter(menu.completions), None)     # /sta + Enter means the first match
+                if picked:    # fill it in only: the command may need text, and /clear should not run by a slip
+                    buffer.apply_completion(picked)
+                    buffer.insert_text(" ")
+                elif self._box is None:
+                    buffer.validate_and_handle()
+                elif buffer.text.strip():
+                    self._queue.append(buffer.text)
+                    buffer.reset(append_to_history=True)
+
+            @keys.add("c-c", filter=busy)
+            def _stop(event):
+                self._stop_from_box()
+
+            @keys.add("c-d", filter=busy)
+            def _ignore(event):
+                pass
+
+            @keys.add("backspace", filter=typing_command)
+            def _backspace(event):     # deleting closes the menu, so open it again
+                buffer = event.current_buffer
+                buffer.delete_before_cursor(event.arg)
+                if matches(buffer.text, self._completer.commands):
+                    buffer.start_completion(select_first=False)
 
             @keys.add("escape", "enter")
             @keys.add("c-j")
@@ -355,13 +556,35 @@ class TerminalUI:
                 message=[("fg:#ff8c00 bold", "> ")],
                 multiline=True,
                 key_bindings=keys,
+                completer=self._completer,
+                complete_while_typing=typing_command,
+                reserve_space_for_menu=0,               # _pin_to_bottom makes the room instead
                 prompt_continuation=lambda width, line, wrap: "  ",
-                style=Style.from_dict({"bottom-toolbar": "noreverse fg:#8a7a6a bg:default"}),
+                style=Style.from_dict({
+                    "bottom-toolbar": "noreverse fg:#8a7a6a bg:default",
+                    "input-line": "bold fg:#ff8c00",
+                    "status": "bold fg:#ff8c00",
+                    "queued": "fg:#efb679",
+                    "completion-menu.completion": "fg:#efb679 bg:#2a2420",
+                    "completion-menu.completion.current": "noreverse bold fg:#1a1410 bg:#ff8c00",
+                    "completion-menu.meta.completion": "fg:#a09080 bg:#2a2420",
+                    "completion-menu.meta.completion.current": "noreverse fg:#1a1410 bg:#efb679",
+                }),
                 mouse_support=False,
             )
+            _pin_to_bottom(self._session, typing_command,
+                           preview=lambda: self._box.preview if self._box else "",
+                           status=lambda: self._box.status_line() if self._box else "",
+                           queued=self._queue_text)
+        self._completer.commands = commands or {}
         self.console.print()
-        self.console.print(Rule(style=BOLD))
-        text = self._session.prompt(bottom_toolbar=toolbar)
+        if self._queue:
+            text = self._queue.pop(0)
+            self.console.print(Rule(style=BOLD))
+            self.console.print(Text("> " + (text if len(text) <= 1_000 else text[:1_000] + "...")))
+        else:
+            draft, self._draft = self._draft, ""
+            text = self._session.prompt(bottom_toolbar=toolbar, default=draft, refresh_interval=0)
         for label, data in self._pastes.items():
             text = text.replace(label, data)
         return text

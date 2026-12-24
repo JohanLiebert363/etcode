@@ -401,7 +401,8 @@ class Agent:
                 if decision != "yes":
                     return "The user declined to run this command." + (f" Their note: {note}" if note else "")
             self.commands_run += 1
-            return self.ws.run_command(**kwargs)
+            with self.ui.status("Running the command..."):
+                return self.ws.run_command(**kwargs)
 
         prepare = {"write_file": self.ws.prepare_write,
                    "edit_file": self.ws.prepare_edit,

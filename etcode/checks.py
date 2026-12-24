@@ -21,15 +21,20 @@ def _all() -> dict:
     return saved if isinstance(saved, dict) else {}
 
 
+def _key(root) -> str:
+    """One spelling per folder: links and Windows short names lead to the same entry."""
+    return str(Path(root).resolve())
+
+
 def get(root) -> str | None:
-    command = _all().get(str(root))
+    command = _all().get(_key(root))
     return command if isinstance(command, str) and command.strip() else None
 
 
 def save(root, command: str | None) -> None:
-    saved = {key: value for key, value in _all().items() if key != str(root)}
+    saved = {key: value for key, value in _all().items() if key != _key(root)}
     if command:
-        saved[str(root)] = command
+        saved[_key(root)] = command
     config.save_setting("checks", saved)
 
 

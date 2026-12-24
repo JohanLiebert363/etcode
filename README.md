@@ -52,7 +52,8 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 
 | Do this | To get this |
 |---|---|
-| Enter | send your message (the input stays at the bottom of the terminal while you type) |
+| Enter | send your message; while the AI is working, it is sent after the current reply |
+| Ctrl+C | stop the AI while it is working |
 | Alt+Enter (or Ctrl+J) | add a new line |
 | `/` | opens a menu of commands and skills; keep typing to narrow it, Tab or the arrow keys pick, Enter fills it in and Enter again sends |
 | Paste anything | big pastes show as `[Pasted text #1: N lines]` and the full text is sent |
@@ -84,6 +85,12 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 | `/status`, `/clear`, `/help`, `/exit` | the rest of the commands |
 
 Options: `etcode --continue` (or `-c`) picks up your last conversation, `etcode --allow-commands` lets the AI run commands without asking (risky), `etcode -w FOLDER` works on another folder, `etcode -p openai|gemini|claude|ollama` skips the provider question, `etcode --auto` starts with auto-approve on, `etcode --version`.
+
+## Typing while the AI works
+
+The input box stays at the bottom while the AI thinks, writes or runs a command, so you can already type. Enter puts your message in line (shown as `Next: ...`) and it is sent when the current reply is finished. Ctrl+C stops the AI; messages that were waiting go back into the box, so nothing is sent by surprise.
+
+While a reply is being written you see the end of it above the box, and the whole reply once it is complete. When the AI needs an answer from you, such as approving a change, the box makes room for the question. If you are typing at that moment, the question waits until you pause, and your text comes back afterwards. If your terminal has trouble with this, turn it off with `ETCODE_LIVE_INPUT=0`.
 
 ## Several models in one chat
 
@@ -254,6 +261,7 @@ If a message fails, press the up arrow to bring it back. Daily limits and unpaid
 | `ETCODE_SUBAGENTS` | on | `0` turns subagents off |
 | `ETCODE_SUBAGENT_MAX_STEPS` | 12 | requests one subagent may make |
 | `ETCODE_OLLAMA_API_BASE` | `http://localhost:11434` | where Ollama runs |
+| `ETCODE_LIVE_INPUT` | on | `0` hides the input box while the AI works |
 | `ETCODE_STREAM` | on | `0` shows replies only when complete |
 | `ETCODE_AUTO_FALLBACK` | off | `1` switches AI on a rate limit without asking |
 | `ETCODE_SAFE_COMMANDS` | on | `0` asks before every command |

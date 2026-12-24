@@ -523,7 +523,8 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
             ui.warn("Usage: /plan <what you want changed>  (nothing is changed; the plan is only shown)")
         else:
             try:
-                plan = make_plan(agent.provider, str(agent.ws.root), argument)
+                with ui.status("Planning..."):
+                    plan = make_plan(agent.provider, str(agent.ws.root), argument)
             except PlanError as error:
                 ui.warn(str(error))
             except Exception as error:   # model or network failure: report, keep the session
@@ -537,12 +538,14 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
             ui.warn("Usage: /propose <what you want changed>  (shows the diffs; nothing is written)")
         else:
             try:
-                plan = make_plan(agent.provider, str(agent.ws.root), argument)
+                with ui.status("Planning..."):
+                    plan = make_plan(agent.provider, str(agent.ws.root), argument)
                 if plan.parse_error:
                     ui.console.print(escape(plan.render()))
                     agent.pending_proposal = None
                 else:
-                    proposal = propose(agent.provider, agent.ws.root, argument, plan)
+                    with ui.status("Writing the changes..."):
+                        proposal = propose(agent.provider, agent.ws.root, argument, plan)
                     agent.pending_proposal = proposal if proposal.changes else None
                     ui.console.print(escape(proposal.render()))
             except PlanError as error:
@@ -790,7 +793,11 @@ def main(argv=None) -> int:
         if not text:
             continue
         if text.startswith("!") and "\n" not in text:
-            run_user_command(text[1:].strip(), agent, ui, pending)
+            try:
+                with ui.working():
+                    run_user_command(text[1:].strip(), agent, ui, pending)
+            except KeyboardInterrupt:
+                ui.warn("Cancelled.")
             continue
         first_word = text.split(None, 1)[0].lower()
         if first_word == "/init" and "\n" not in text:
@@ -802,13 +809,20 @@ def main(argv=None) -> int:
                 continue
             text = expanded
         elif first_word in COMMANDS and ("\n" not in text or first_word in ("/ask", "/agent", "/team")):
-            if handle_command(text, agent, ui, pending):
+            try:
+                with ui.working():
+                    leave = handle_command(text, agent, ui, pending)
+            except KeyboardInterrupt:
+                ui.warn("Cancelled.")
+                continue
+            if leave:
                 return 0
             continue
         changes_before = agent.changes_applied
         try:
-            run_once(agent, ui, text, pending)
-            autosave(agent, ui)
+            with ui.working():
+                run_once(agent, ui, text, pending)
+                autosave(agent, ui)
         except KeyboardInterrupt:
             ui.warn("Cancelled.")
         except Exception as error:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import platform
+from dataclasses import dataclass
 
 from . import agents
 from . import ai
@@ -38,6 +39,16 @@ def describe_usage(totals: dict) -> str:
     return text
 
 
+@dataclass
+class Checkpoint:
+    """The moment before a message was sent, for /rewind."""
+    message: dict        # the message itself; it is found again by identity
+    typed: str           # what the user typed, without attached files
+    workspace: tools.Workspace
+    changes: int         # length of the undo stack
+    commands: int        # commands run by the AI so far
+
+
 class Agent:
     def __init__(self, provider: str, workspace: tools.Workspace, ui, auto_approve: bool = False,
                  allow_commands: bool = False, streaming: bool = False):
@@ -64,6 +75,7 @@ class Agent:
         self.subagents_on = config.SUBAGENTS
         self.subagent_model: tuple | None = None   # (provider, model or None); None = same AI as the chat
         self.subagent_runs: list[dict] = []
+        self._checkpoints: list[Checkpoint] = []
 
     # ---- helpers -----------------------------------------------------------
 
@@ -71,7 +83,9 @@ class Agent:
         base = (
             "You are Etcode, an AI coding assistant running in the user's terminal.\n"
             f"Workspace folder: {self.ws.root}\n"
-            f"Operating system: {platform.system()}\n\n"
+            f"Operating system: {platform.system()}\n"
+            + ("Commands run in cmd.exe: use dir, type, copy, move and del, not ls, cat, cp, mv and rm.\n"
+               if platform.system() == "Windows" else "") + "\n"
             "You can list, search and read files, create, edit or delete them, and run shell commands, all with tools. "
             "All paths are relative to the workspace. The user reviews every change and every command first.\n"
             "Rules:\n"
@@ -148,6 +162,29 @@ class Agent:
             add_usage(self._turn, usage)
             add_usage(self.usage, usage)
 
+    # ---- going back --------------------------------------------------------
+
+    def checkpoints(self) -> list[Checkpoint]:
+        """Messages that can still be rewound to: in the conversation, and sent in this folder."""
+        present = {id(message) for message in self.messages}
+        self._checkpoints = [c for c in self._checkpoints if id(c.message) in present and c.workspace is self.ws]
+        return list(self._checkpoints)
+
+    def undo(self) -> str:
+        text = self.ws.undo()
+        for point in self._checkpoints:
+            if point.workspace is self.ws:
+                point.changes = min(point.changes, len(self.ws.undo_stack))
+        return text
+
+    def rewind(self, point: Checkpoint, files: bool = True) -> tuple[list[str], list[str]]:
+        """Forget this message and everything after it. With files, put the files back too.
+        Returns (files put back, files left alone because someone else changed them)."""
+        result = self.ws.rewind(point.changes) if files else ([], [])
+        index = next(i for i, message in enumerate(self.messages) if message is point.message)
+        del self.messages[index:]
+        return result
+
     def _trim(self) -> None:
         self.messages, dropped = ai.trim_history(self.messages, config.MAX_CONTEXT_TOKENS)
         if dropped:
@@ -163,6 +200,8 @@ class Agent:
             return
         try:
             matches = rag.search_code(user_text, limit=3)
+        except rag.RAGNotSetUp:      # you never asked for it, so there is nothing to report
+            return
         except Exception as error:   # RAG is optional: never let it break a turn
             if not self._rag_warned:
                 self._rag_warned = True
@@ -174,8 +213,10 @@ class Agent:
 
     # ---- one user turn -----------------------------------------------------
 
-    def run_turn(self, user_text: str) -> None:
+    def run_turn(self, user_text: str, typed: str | None = None) -> None:
         user_message = {"role": "user", "content": user_text}
+        self._checkpoints.append(Checkpoint(user_message, typed or user_text, self.ws, len(self.ws.undo_stack),
+                                            self.commands_run))
         self.messages.append(user_message)
         self.refresh_project_map()
 
@@ -323,6 +364,8 @@ class Agent:
                     with self.ui.stream_reply() as stream:
                         reply = ai.chat(self.provider, messages, tools=self._tool_specs(),
                                         notify=self.ui.warn, on_text=stream.write, **self._chat_kwargs())
+                        if reply.tool_calls:      # a call that was written as text is not part of the reply
+                            stream.replace(reply.content or "")
                     return reply, stream.shown
                 with self.ui.status("Thinking..."):
                     reply = ai.chat(self.provider, messages, tools=self._tool_specs(), notify=self.ui.warn,

@@ -6,6 +6,7 @@ import json
 import os
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 
 from rich.console import Console
 from rich.live import Live
@@ -16,15 +17,14 @@ from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, Trans
 from rich.prompt import Prompt
 from rich.rule import Rule
 from rich.syntax import Syntax
+from rich.table import Table
 from rich.text import Text
 
-from . import config, livebox
+from . import __version__, config, livebox, theme
 
-ACCENT = "dark_orange"
 MAX_DIFF_LINES = 150
 COLLAPSE_PASTE_LINES = 25      # pastes longer than this show as a short label
 COLLAPSE_PASTE_CHARS = 2_000
-BOLD = "bold dark_orange"
 
 ETCODE_ASCII = """
 ███████╗████████╗ ██████╗  ██████╗ ██████╗ ███████╗
@@ -44,7 +44,7 @@ HELP_TEXT = """\
                    Big pastes show as [Pasted text #1: N lines]; the full text is sent.
   /                opens a menu of commands: keep typing to narrow it, Tab or the arrow keys pick,
                    Enter fills it in, Enter again sends
-  @path/to/file    attach a file's contents to your message
+  @path/to/file    attach a file's contents to your message; @ opens a menu of files
   etcode --continue   pick up your last conversation
   cat big.txt | etcode      send a very large input without the prompt
 
@@ -56,7 +56,7 @@ HELP_TEXT = """\
   /ask AI,AI TEXT  several models answer side by side (/ask claude,gemini why is this slow?)
   /agent NAME TEXT run a specialist: reviewer, debugger, tester, security, architect
                    /agent lists them, /agent new NAME makes your own
-  /team TASK       Planner, Builder, Critic and Boss do a task in turn (/team critic=claude TASK);
+  /team TASK       Planner, Builder, Critic and Boss do a task (/team critic=claude rounds=3 TASK);
                    /team alone shows who does what
   /check [COMMAND] run your tests after every change by the AI; /check runs them now, /check off stops
   /mcp             plug-in tools: /mcp add NAME COMMAND, /mcp remove NAME, /mcp trust|untrust NAME TOOL
@@ -72,6 +72,9 @@ HELP_TEXT = """\
   /skills          list skills (reusable prompts); run one with /NAME, make one with /skills new NAME
                    built in: /review /explain /fix /test /commit /plan
   /auto \\[on|off]   apply file changes without asking (commands still ask)
+  /diff [FILE]     everything the AI changed in this session
+  /rewind          go back to an earlier message, with or without the files
+  /theme [NAME]    change the colours
   /undo            undo the last file change
   /cd FOLDER       change the folder the AI works in
   /ls [FOLDER]     list files
@@ -82,6 +85,13 @@ HELP_TEXT = """\
 
 
 MENU_ROWS = 8      # room made above the input for the / menu
+
+
+@lru_cache(maxsize=None)
+def _prompt_style(chosen: theme.Theme):
+    from prompt_toolkit.styles import Style
+
+    return Style.from_dict(chosen.prompt_style())
 
 
 def _pin_to_bottom(session, menu_open, preview, status, queued) -> None:
@@ -122,7 +132,7 @@ class _Status:
         if self._box:
             self._box.statuses.append(self)
         else:
-            self._alone = self.ui.console.status(f"[bold {ACCENT}]{escape(self.text)}[/]", spinner="dots")
+            self._alone = self.ui.console.status(f"[bold {theme.now.accent}]{escape(self.text)}[/]", spinner="dots")
             self._alone.start()
 
     def stop(self) -> None:
@@ -180,21 +190,27 @@ class _StreamView:
         now = time.monotonic()
         self._next_draw = now + max(0.1, 4 * (now - started))    # long replies are drawn less often
 
+    def replace(self, text: str) -> None:
+        """Show this instead of what was streamed."""
+        self.text = text
+
     def _title(self) -> None:
         self.ui.console.print()
-        self.ui.console.print(Rule(f"[bold {ACCENT}]ETCODE[/]", style=ACCENT, align="left"))
+        self.ui.console.print(Rule(f"[bold {theme.now.accent}]ETCODE[/]", style=theme.now.accent, align="left"))
 
     def __exit__(self, *exc):
         self._status.stop()
         if self._box:
             self._box.preview = ""
+            if not self.text.strip():
+                return False
             self._title()
             self.ui.console.print(Markdown(self.text))
         elif self._live:
             self._live.update(Markdown(self.text))
             self._live.stop()
         if self.shown:
-            self.ui.console.print(Rule(style=ACCENT))
+            self.ui.console.print(Rule(style=theme.now.accent))
         return False
 
 
@@ -211,16 +227,31 @@ class TerminalUI:
         self._interrupted = False          # Ctrl+C was pressed in the box
         self._queue: list[str] = []        # messages sent while the AI was busy
         self._draft = ""                   # typed but not sent yet
+        self._toolbar = None
 
     # ---- output ------------------------------------------------------------
 
-    def banner(self, workspace) -> None:
+    def banner(self) -> None:
         self.console.clear()
-        self.console.print(ETCODE_ASCII, style=f"bold {ACCENT}", markup=False)
-        self.console.print(f"[bold {ACCENT}]In terminal ai provider[/]")
-        self.console.print(f"[dim]Made by Edin Tahiri.[/dim]")
-        self.console.print(f"[dim]Workspace: {escape(str(workspace))}[/dim]")
-        self.console.print(Rule(style=ACCENT))
+        logo = ETCODE_ASCII.strip("\n").split("\n")
+        self.console.print()
+        if self.console.width > max(map(len, logo)) + 2:
+            for line, color in zip(logo, theme.now.logo):
+                self.console.print(Text("  " + line, style=f"bold {color}"))
+        else:
+            self.console.print(f"  [bold {theme.now.accent}]ETCODE[/]")
+        self.console.print(f"  [dim]AI in your terminal. Made by Edin Tahiri. Version {__version__}[/dim]\n")
+
+    def start_screen(self, facts: list[tuple[str, str]]) -> None:
+        """What you are working with, and how to begin."""
+        table = Table.grid(padding=(0, 2))
+        table.add_column(style=f"bold {theme.now.accent}", no_wrap=True)
+        table.add_column(overflow="fold")
+        for name, value in facts:
+            table.add_row("  " + name, Text(value))
+        self.console.print(table)
+        self.console.print("\n  [dim]Type what you want to do. / opens the commands, @ attaches a file, "
+                           "! runs a command.[/dim]")
 
     def status(self, text: str):
         return _Status(self, text)
@@ -238,14 +269,14 @@ class TerminalUI:
 
     def show_answer(self, text: str) -> None:
         self.console.print()
-        self.console.print(Rule(f"[bold {ACCENT}]ETCODE[/]", style=ACCENT, align="left"))
+        self.console.print(Rule(f"[bold {theme.now.accent}]ETCODE[/]", style=theme.now.accent, align="left"))
         self.console.print(Markdown(text))
-        self.console.print(Rule(style=ACCENT))
+        self.console.print(Rule(style=theme.now.accent))
 
     def show_model_answer(self, label: str, text: str) -> None:
         """One of several side-by-side answers."""
         self.console.print()
-        self.console.print(Rule(f"[bold {ACCENT}]{escape(label)}[/]", style=ACCENT, align="left"))
+        self.console.print(Rule(f"[bold {theme.now.accent}]{escape(label)}[/]", style=theme.now.accent, align="left"))
         self.console.print(Markdown(text))
 
     def show_note(self, text: str) -> None:
@@ -270,7 +301,7 @@ class TerminalUI:
         self.console.print(f"[red]    {escape(text)}[/red]")
 
     def confirm(self, message: str) -> bool:
-        return self.interactive and self._ask(f"[bold {ACCENT}]{escape(message)}[/]", choices=["y", "n"],
+        return self.interactive and self._ask(f"[bold {theme.now.accent}]{escape(message)}[/]", choices=["y", "n"],
                                                default="n", console=self.console) == "y"
 
     @contextmanager
@@ -314,12 +345,12 @@ class TerminalUI:
     def confirm_command(self, command: str, folder: str):
         """Return ("yes" | "no", note). Commands are never auto-approved by /auto."""
         body = Syntax(command, "bash", theme="ansi_dark", word_wrap=True)
-        self.console.print(Panel(body, title="Run command", title_align="left", border_style=ACCENT,
+        self.console.print(Panel(body, title="Run command", title_align="left", border_style=theme.now.accent,
                                  subtitle=escape(f"in {folder}. Commands are not sandboxed."), subtitle_align="right"))
         if not self.interactive:
             self.warn("Not run: no terminal to ask for approval. Use --allow-commands to allow commands.")
             return "no", "Approval was not possible in non-interactive mode."
-        answer = self._ask(f"[bold {ACCENT}]Run this command?[/]", choices=["y", "n"], default="n",
+        answer = self._ask(f"[bold {theme.now.accent}]Run this command?[/]", choices=["y", "n"], default="n",
                             console=self.console)
         if answer == "y":
             return "yes", ""
@@ -330,13 +361,13 @@ class TerminalUI:
     def confirm_tool(self, server: str, tool: str, args: dict):
         """A plug-in tool wants to run. Return ("yes" | "no" | "always", note)."""
         body = Syntax(json.dumps(args, indent=2, ensure_ascii=False), "json", theme="ansi_dark", word_wrap=True)
-        self.console.print(Panel(body, title=f"{escape(server)}: {escape(tool)}", title_align="left", border_style=ACCENT,
+        self.console.print(Panel(body, title=f"{escape(server)}: {escape(tool)}", title_align="left", border_style=theme.now.accent,
                                  subtitle="plug-in tool (MCP)", subtitle_align="right"))
         if not self.interactive:
             self.warn("Not run: no terminal to ask for approval.")
             return "no", "Approval was not possible in non-interactive mode."
         self.console.print("[dim]y = run it   n = skip   a = always trust this tool, whatever it is given[/dim]")
-        answer = self._ask(f"[bold {ACCENT}]Run this tool?[/]", choices=["y", "n", "a"], default="n",
+        answer = self._ask(f"[bold {theme.now.accent}]Run this tool?[/]", choices=["y", "n", "a"], default="n",
                             console=self.console)
         if answer != "n":
             return ("yes" if answer == "y" else "always"), ""
@@ -360,7 +391,12 @@ class TerminalUI:
             shown += f"\n... {len(lines) - MAX_DIFF_LINES} more diff lines not shown"
         body = Syntax(shown, "diff", theme="ansi_dark", word_wrap=True)
         self.console.print(Panel(body, title=f"{title}: {escape(change.rel)}", title_align="left",
-                                 border_style=ACCENT, subtitle=escape(change.summary), subtitle_align="right"))
+                                 border_style=theme.now.accent, subtitle=escape(change.summary), subtitle_align="right"))
+
+    def show_diffs(self, changes, diffs: list[str]) -> None:
+        """Everything the AI changed, for /diff."""
+        for change, diff in zip(changes, diffs):
+            self.show_change(change, diff)
 
     def confirm_change(self, change, diff: str):
         """Return ("yes" | "no" | "always", note)."""
@@ -369,7 +405,7 @@ class TerminalUI:
             self.warn("Not applied: no terminal to ask for approval. Use --auto to allow changes.")
             return "no", "Approval was not possible in non-interactive mode."
         self.console.print("[dim]y = apply   n = skip   a = apply this and all later changes[/dim]")
-        answer = self._ask(f"[bold {ACCENT}]Apply this change?[/]", choices=["y", "n", "a"],
+        answer = self._ask(f"[bold {theme.now.accent}]Apply this change?[/]", choices=["y", "n", "a"],
                             default="n", console=self.console)
         if answer == "y":
             return "yes", ""
@@ -400,6 +436,10 @@ class TerminalUI:
                     self._draft = "\n".join(self._queue + ([self._draft] if self._draft else []))
                     self._queue.clear()
 
+    def put_back(self, text: str) -> None:
+        """Put text into the input box, so that it can be changed and sent again."""
+        self._draft = text
+
     def _show_box(self):
         """The box, or None when it cannot be on screen now."""
         if self._box or not self._working or self._box_failed:
@@ -407,7 +447,7 @@ class TerminalUI:
         if (not config.LIVE_INPUT or self._session is None or not self.console.is_terminal
                 or self.console.legacy_windows or os.environ.get("TERM") == "dumb"):
             return None
-        self._box = livebox.LiveBox(self._session, self._draft)
+        self._box = livebox.LiveBox(self._session, self._draft, self._toolbar)
         if not self._box.start():
             self._box, self._box_failed = None, True
         return self._box
@@ -433,7 +473,7 @@ class TerminalUI:
         width, height = self.console.size
         page = Console(file=io.StringIO(), width=width, force_terminal=True, legacy_windows=False,
                        color_system=self.console.color_system)
-        page.print(Rule(f"[bold {ACCENT}]ETCODE[/]", style=ACCENT, align="left"))
+        page.print(Rule(f"[bold {theme.now.accent}]ETCODE[/]", style=theme.now.accent, align="left"))
         page.print(Markdown(text, hyperlinks=False))
         return "\n".join(page.file.getvalue().rstrip("\n").split("\n")[-max(3, height - 12):])
 
@@ -467,12 +507,11 @@ class TerminalUI:
             from InquirerPy.base.control import Choice
             from InquirerPy.utils import get_style
         except ImportError:
-            typed = self._ask(f"[bold {ACCENT}]{escape(message)}[/]", choices=[v or "stop" for v, _ in options],
+            typed = self._ask(f"[bold {theme.now.accent}]{escape(message)}[/]", choices=[v or "stop" for v, _ in options],
                                default=default or options[0][0], console=self.console)
             return "" if typed == "stop" else typed
 
-        style = get_style({"question": "#efb679", "questionmark": "#ff8c00", "pointer": "#ff8c00 bold",
-                           "answer": "#ff8c00 bold", }, style_override=False)
+        style = get_style(theme.now.picker_style(), style_override=False)
         menu = inquirer.select(
             message=message,
             choices=[Choice(value=value, name=label) for value, label in options],
@@ -484,10 +523,11 @@ class TerminalUI:
         with self._keyboard():
             return menu.execute()
 
-    def read_input(self, toolbar=None, commands=None) -> str:
+    def read_input(self, toolbar=None, commands=None, options=None, files=None) -> str:
         """Multi-line prompt. Enter sends, Alt+Enter adds a line. Big pastes are collapsed to a
         label while typing (redrawing thousands of lines freezes the terminal) and expanded on send.
-        Typing / opens a menu of commands ({"/name": description}). Messages that were sent while the AI
+        Typing / opens a menu of commands ({"/name": description}), then of their options, and @ one of
+        files; see EtcodeCompleter. toolbar(busy) gives the line under the box. Messages that were sent while the AI
         was busy are returned first."""
         if self._session is None:
             from prompt_toolkit import PromptSession
@@ -495,25 +535,27 @@ class TerminalUI:
             from prompt_toolkit.filters import Condition
             from prompt_toolkit.keys import Keys
             from prompt_toolkit.key_binding import KeyBindings
-            from prompt_toolkit.styles import Style
+            from prompt_toolkit.styles import DynamicStyle
 
-            from .complete import CommandCompleter, is_command_start, matches
+            from .complete import EtcodeCompleter, is_command_start, may_have_menu
 
             keys = KeyBindings()
-            self._completer = CommandCompleter()
+            self._completer = EtcodeCompleter()
             busy = Condition(lambda: self._box is not None)
-            typing_command = Condition(lambda: is_command_start(get_app().current_buffer.text))
+            can_complete = Condition(lambda: may_have_menu(get_app().current_buffer.document.text_before_cursor))
+            menu_open = Condition(lambda: get_app().current_buffer.complete_state is not None)
 
             @keys.add("enter")
             def _send(event):
                 buffer = event.current_buffer
                 menu = buffer.complete_state
                 picked = menu.current_completion if menu else None
-                if picked is None and menu and buffer.text.lower() not in self._completer.commands:
+                if picked is None and menu and is_command_start(buffer.text) and buffer.text.lower() not in self._completer.commands:
                     picked = next(iter(menu.completions), None)     # /sta + Enter means the first match
                 if picked:    # fill it in only: the command may need text, and /clear should not run by a slip
                     buffer.apply_completion(picked)
-                    buffer.insert_text(" ")
+                    if not picked.text.endswith("="):
+                        buffer.insert_text(" ")
                 elif self._box is None:
                     buffer.validate_and_handle()
                 elif buffer.text.strip():
@@ -528,11 +570,11 @@ class TerminalUI:
             def _ignore(event):
                 pass
 
-            @keys.add("backspace", filter=typing_command)
+            @keys.add("backspace", filter=can_complete)
             def _backspace(event):     # deleting closes the menu, so open it again
                 buffer = event.current_buffer
                 buffer.delete_before_cursor(event.arg)
-                if matches(buffer.text, self._completer.commands):
+                if may_have_menu(buffer.document.text_before_cursor):
                     buffer.start_completion(select_first=False)
 
             @keys.add("escape", "enter")
@@ -553,38 +595,31 @@ class TerminalUI:
                     event.current_buffer.insert_text(data)
 
             self._session = PromptSession(
-                message=[("fg:#ff8c00 bold", "> ")],
+                message=[("class:prompt-mark", "> ")],
                 multiline=True,
                 key_bindings=keys,
                 completer=self._completer,
-                complete_while_typing=typing_command,
+                complete_while_typing=can_complete,
+                complete_in_thread=True,                # listing files or models may take a moment
                 reserve_space_for_menu=0,               # _pin_to_bottom makes the room instead
                 prompt_continuation=lambda width, line, wrap: "  ",
-                style=Style.from_dict({
-                    "bottom-toolbar": "noreverse fg:#8a7a6a bg:default",
-                    "input-line": "bold fg:#ff8c00",
-                    "status": "bold fg:#ff8c00",
-                    "queued": "fg:#efb679",
-                    "completion-menu.completion": "fg:#efb679 bg:#2a2420",
-                    "completion-menu.completion.current": "noreverse bold fg:#1a1410 bg:#ff8c00",
-                    "completion-menu.meta.completion": "fg:#a09080 bg:#2a2420",
-                    "completion-menu.meta.completion.current": "noreverse fg:#1a1410 bg:#efb679",
-                }),
+                style=DynamicStyle(lambda: _prompt_style(theme.now)),
                 mouse_support=False,
             )
-            _pin_to_bottom(self._session, typing_command,
+            _pin_to_bottom(self._session, menu_open,
                            preview=lambda: self._box.preview if self._box else "",
                            status=lambda: self._box.status_line() if self._box else "",
                            queued=self._queue_text)
-        self._completer.commands = commands or {}
+        self._completer.setup(commands, options, files)
+        self._toolbar = toolbar
         self.console.print()
         if self._queue:
             text = self._queue.pop(0)
-            self.console.print(Rule(style=BOLD))
+            self.console.print(Rule(style=f"bold {theme.now.accent}"))
             self.console.print(Text("> " + (text if len(text) <= 1_000 else text[:1_000] + "...")))
         else:
             draft, self._draft = self._draft, ""
-            text = self._session.prompt(bottom_toolbar=toolbar, default=draft, refresh_interval=0)
+            text = self._session.prompt(bottom_toolbar=(lambda: toolbar(False)) if toolbar else None, default=draft, refresh_interval=0)
         for label, data in self._pastes.items():
             text = text.replace(label, data)
         return text

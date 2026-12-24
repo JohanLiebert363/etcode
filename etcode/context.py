@@ -9,7 +9,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from . import ai, config, ollama, rag
+from . import ai, config, ollama, rag, theme
 
 BAR_WIDTH = 50
 BLOCK = "\u2588"
@@ -27,6 +27,8 @@ COLORS = {   # fixed, so a part keeps its colour as others come and go
     "Files read and command output": "indian_red1",
     "Waiting for your next message": "khaki3",
 }
+CONVERSATION = {"Your messages and attached files", "AI replies", "Files read and command output",
+                "Waiting for your next message"}
 
 
 def _tokens(text: str) -> int:
@@ -110,4 +112,4 @@ def view(agent, pending=()) -> Panel:
         body += [Text(), Text("Nearly full. /compact replaces the conversation with a summary, /clear forgets it.",
                               style=level)]
     return Panel(Group(*body), title=f"[bold]Context[/] [dim]{escape(config.model_for(agent.provider))}[/]",
-                 title_align="left", border_style="dark_orange", padding=(1, 2), expand=False)
+                 title_align="left", border_style=theme.now.accent, padding=(1, 2), expand=False)

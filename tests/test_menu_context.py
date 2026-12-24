@@ -19,6 +19,13 @@ from etcode import cli, complete, config, context, ollama, ui
 COMMANDS = {"/status": "s", "/stream": "t", "/context": "c", "/clear": "x"}
 
 
+FILES = ["src/app.py", "src/apple/readme.md", "README.md", "my file.txt"]
+
+
+def OPTIONS(command, before, word):
+    return [("claude", "c"), ("gemini", "g")] if command == "/context" and not before else []
+
+
 def type_keys(*keys):
     """Type into the real prompt, with time for the menu to open, and return what is sent."""
     async def feed(pipe):
@@ -39,7 +46,7 @@ def type_keys(*keys):
                         feeder.cancel()
                 return asyncio.run(both())
             prompt.side_effect = run
-            return terminal.read_input(None, COMMANDS)
+            return terminal.read_input(None, COMMANDS, OPTIONS, lambda: FILES)
 
 
 class MenuTests(Base):
@@ -59,6 +66,15 @@ class MenuTests(Base):
         self.assertEqual(type_keys("/conx", backspace, enter, enter), "/context ")
         self.assertEqual(type_keys("/zzz", enter), "/zzz")
         self.assertEqual(type_keys("hello", enter), "hello")
+
+    def test_options_and_files(self):
+        enter, tab = "\r", "\t"
+        self.assertEqual(type_keys("/context ", "g", tab, enter, enter), "/context gemini ")
+        self.assertEqual(type_keys("/context ", "g", enter), "/context g")         # nothing picked: sent as typed
+        self.assertEqual(type_keys("fix @app", tab, enter, "now", enter), "fix @src/app.py now")
+        self.assertEqual(type_keys("mail a@app", enter), "mail a@app")
+        self.assertEqual(complete.match_files("rea", FILES), ["README.md", "src/apple/readme.md"])
+        self.assertNotIn("my file.txt", complete.match_files("", FILES))
 
     def test_menu_has_commands_and_own_skills(self):
         root, agent = make_agent()

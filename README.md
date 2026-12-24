@@ -55,14 +55,17 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 | Enter | send your message; while the AI is working, it is sent after the current reply |
 | Ctrl+C | stop the AI while it is working |
 | Alt+Enter (or Ctrl+J) | add a new line |
-| `/` | opens a menu of commands and skills; keep typing to narrow it, Tab or the arrow keys pick, Enter fills it in and Enter again sends |
+| `/` | opens a menu of commands and skills, and then of what can follow, such as models after `/model`. Keep typing to narrow it, Tab or the arrow keys pick, Enter fills it in and Enter again sends |
 | Paste anything | big pastes show as `[Pasted text #1: N lines]` and the full text is sent |
-| `@path/to/file` | attach that file's contents |
+| `@path/to/file` | attach that file's contents; typing `@` opens a menu of your files |
 | `cat big.txt \| etcode` | send a huge input without the prompt |
 | `!git status` (or `/run git status`) | run a shell command yourself; the output is sent with your next message, handy for failing tests |
 | `/cd folder` | change the folder the AI works in (`/cd ..` goes up, `/cd` shows the current one) |
 | `/ls [folder]` | list files |
 | `/undo` | undo the last file change |
+| `/diff [file]` | show everything the AI changed in this session, one diff per file |
+| `/rewind` | go back to an earlier message, see below |
+| `/theme` | change the colours: orange, ocean, forest, violet, mono, or light for light terminals |
 | `/auto on` | apply changes without asking (`/auto off` to stop) |
 | `/provider` | pick another AI from a menu (or type `/provider claude`) |
 | `/model` | pick a model from a menu, or type one: `/model gpt-4o`, `/model ollama:qwen3:8b`, `/model default` |
@@ -104,8 +107,10 @@ The answers stay in the conversation, so you can go on with any model: "use Gemi
 
 1. **Planner** makes a short plan
 2. **Builder** does the work
-3. **Critic** lists the mistakes
-4. **Boss** fixes them and writes the final answer
+3. **Critic** lists the mistakes and says whether they need fixing
+4. **Boss** fixes them and writes the complete result
+
+The Critic then checks the fixed version. This ends when it finds nothing serious, or after 2 rounds; `/team rounds=4 ...` allows more (up to 5).
 
 The AI you are chatting with does the work, and a different AI is the critic when you have one: Claude, Claude Code, OpenAI or Gemini, in that order. Claude Code only has to be installed and signed in (the `claude` command); it needs no API key. Type `/team` alone to see who does what, and choose for yourself like this:
 
@@ -114,9 +119,9 @@ The AI you are chatting with does the work, and a different AI is the critic whe
 /team planner=architect critic=security your task
 ```
 
-The planner and the critic can also be a specialist agent (see below), which can read your files. The others only see the task, the project map and what you attach with `@file`, not the earlier conversation. If an AI fails, another one from the same team takes over. When you chat with a local AI, Etcode asks before it sends the work to a cloud critic you did not name.
+The planner and the critic can also be a specialist agent (see below). Everyone can read files in your project, except secret ones, but nobody can change them. Claude Code is the exception: it only sees the task, the project map and what the others wrote. The team does not see the earlier conversation, so put what matters in the task. If an AI fails, another one from the same team takes over. When you chat with a local AI, Etcode asks before it sends the work to a cloud critic you did not name.
 
-The team only writes text. The final answer stays in the chat, so say "apply this" to change files, with the usual approval. A task makes at least four requests. What Claude Code uses is not in Etcode's token count. A local model needs enough context for the whole log, see `OLLAMA_CONTEXT_LENGTH` above.
+When the result contains code, Etcode offers to have the AI put it into your files, and you approve each change as usual. You can also say "apply this" later. A task makes at least three requests, and more when members read files or there are several rounds. What Claude Code uses is not in Etcode's token count. A local model needs enough context for the whole log, see `OLLAMA_CONTEXT_LENGTH` above.
 
 ## Subagents
 
@@ -225,6 +230,12 @@ The AI can list, search, read, create, edit, and delete files. Every write, edit
 - `.env`, `*.pem`, `*.key`, `api.json`, SSH keys, `.git`, and `.etcode` are blocked, so secrets are never sent to a provider.
 - The original of every changed file is copied to `.etcode/backups/` in that folder, and `/undo` restores it. Add `.etcode/backups/` to the project's `.gitignore` (but keep `.etcode/skills/` if you want to share skills).
 - Writes are atomic and keep your line endings (LF or CRLF).
+
+## Going back
+
+`/rewind` shows the messages you sent. Pick one, and the chat goes back to just before it; if files were changed since, you choose whether they go back too. Your message returns to the input box, so you can change it and try again.
+
+A file that you or a command changed after the AI's last edit is left alone, and Etcode tells you so. What commands did is not undone. `/rewind`, `/diff` and `/undo` know about changes the AI made with its file tools or `/apply` since you started Etcode in this folder, not about files changed by commands.
 
 ## Commands the AI runs
 

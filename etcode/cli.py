@@ -14,11 +14,12 @@ from rich.markup import escape
 import time
 
 from . import (__version__, agents, ai, checks, config, context, mcp_tools, multi, ollama, sessions, skills, subagents,
-               team, transcript)
+               team, theme, transcript)
 from .agent import Agent, add_usage, describe_usage, new_totals
 from .attach import expand_mentions
-from .tools import ToolError, Workspace
-from .ui import ACCENT, HELP_TEXT, TerminalUI
+from .tools import IGNORED_DIRS, Change, ToolError, Workspace, diff_stats
+from .statusbar import StatusBar
+from .ui import HELP_TEXT, TerminalUI
 
 COMMANDS = {   # name -> what the / menu says about it
     "/help": "show all commands",
@@ -38,8 +39,11 @@ COMMANDS = {   # name -> what the / menu says about it
     "/plan": "plan a change without making it",
     "/propose": "show the diffs for a change",
     "/apply": "apply the last proposal",
+    "/diff": "everything the AI changed",
     "/undo": "undo the last file change",
+    "/rewind": "go back to an earlier message",
     "/auto": "apply file changes without asking",
+    "/theme": "change the colours",
     "/skills": "list or make reusable prompts",
     "/mcp": "plug-in tools",
     "/scan": "scan the project",
@@ -54,6 +58,8 @@ COMMANDS = {   # name -> what the / menu says about it
     "/exit": "quit",
     "/quit": "quit",
 }
+APPLY_PROMPT = ("Put the team's result into the project files now. Read a file before you change it, create new files where "
+                "the result says so, and change nothing else.")
 RESERVED = {c[1:] for c in COMMANDS} | {"init"}
 
 INIT_PROMPT = (
@@ -117,11 +123,27 @@ def _fence(text: str) -> str:
     return "`" * max(3, longest + 1)
 
 
+def for_windows(command: str) -> str:
+    """ls, cat and pwd as the Windows command prompt knows them. Anything less simple is left as it is."""
+    program, *words = command.split()
+    paths = [word.replace("/", "\\") for word in words if not word.startswith("-")]
+    flags = "".join(word[1:] for word in words if word.startswith("-"))
+    if re.search(r"[\"'|<>&^%$*]", command) or set(flags) - set("lah"):
+        return command
+    if program == "ls":
+        return " ".join(["dir"] + (["/a"] if "a" in flags else []) + paths)
+    if program == "cat" and paths and not flags:
+        return " ".join(["type"] + paths)
+    return "cd" if command.strip() == "pwd" else command
+
+
 def run_user_command(command: str, agent: Agent, ui: TerminalUI, pending: list, timeout: int = 120) -> None:
     """You typed !command: run it now and send its output with your next message."""
     if not command:
         ui.warn("Usage: !COMMAND  (for example: !git status)")
         return
+    if os.name == "nt":
+        command = for_windows(command)
     try:
         with ui.status("Running..."):
             result = agent.ws.run_command(command, timeout_seconds=timeout)
@@ -240,7 +262,7 @@ def agent_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) ->
     if not name:
         for profile in agents.load_all(agent.ws.root).values():
             model = f", {profile.model}" if profile.model else ""
-            ui.console.print(f"[bold {ACCENT}]{profile.name}[/]  {escape(profile.description)}  "
+            ui.console.print(f"[bold {theme.now.accent}]{profile.name}[/]  {escape(profile.description)}  "
                              f"[dim]({profile.source}{escape(model)})[/dim]", highlight=False)
         ui.info("Run one with /agent NAME what to do. Make your own with /agent new NAME.")
         return
@@ -279,7 +301,7 @@ def agent_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) ->
 def team_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) -> None:
     """/team task: Planner, Builder, Critic and Boss work on one task in turn."""
     try:
-        chosen, task = team.parse(agent, argument)
+        chosen, rounds, task = team.parse(agent, argument)
     except ValueError as error:
         ui.warn(str(error))
         return
@@ -300,7 +322,7 @@ def team_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) -> 
         task += "\n\n" + "\n\n".join(pending)
     spent = dict(agent.usage)
     try:
-        team.run(agent, members, task)
+        result = team.run(agent, members, task, rounds)
     except KeyboardInterrupt:
         ui.warn("Cancelled.")
         return
@@ -311,7 +333,82 @@ def team_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) -> 
     ui.show_usage(f"This task: {agent.usage['prompt'] - spent['prompt']:,} in, "
                   f"{agent.usage['completion'] - spent['completion']:,} out. Session: {describe_usage(agent.usage)}.")
     autosave(agent, ui)
-    ui.info("The result is in the chat. No files were changed; say \"apply this\" to have the AI make the changes.")
+    if "```" not in result or not ui.confirm("Have the AI put this result into your files? You approve each change."):
+        ui.info("The result is in the chat. No files were changed; say \"apply this\" to have the AI do it later.")
+        return
+    try:
+        agent.run_turn(APPLY_PROMPT)
+    except Exception as error:   # model or network failure: the result is still in the chat
+        ui.warn(f"Not finished: {explain_error(error, agent.provider)}")
+    autosave(agent, ui)
+
+
+def diff_command(argument: str, agent: Agent, ui: TerminalUI) -> None:
+    """/diff: everything the AI changed since Etcode started in this folder."""
+    changes = agent.ws.net_changes()
+    if argument:
+        wanted = argument.replace("\\", "/").removeprefix("./")
+        changes = [c for c in changes if c.rel == wanted or c.rel.startswith(wanted.rstrip("/") + "/")]
+    if not changes:
+        ui.info(f"The AI has not changed {argument or 'any files'} in this session.")
+        return
+    ui.show_diffs(changes, [agent.ws.diff(change) for change in changes])
+    added, removed = map(sum, zip(*(diff_stats(c.old, c.new) for c in changes)))
+    ui.info(f"{len(changes)} file{'s' if len(changes) != 1 else ''}, +{added} -{removed}. "
+            "/undo takes back the last change, /rewind goes back to an earlier message.")
+
+
+def rewind_command(agent: Agent, ui: TerminalUI) -> None:
+    """/rewind: pick an earlier message and go back to just before it."""
+    points = agent.checkpoints()
+    if not points:
+        ui.info("There is no message to go back to. /rewind works for messages sent since Etcode was started "
+                "or the conversation was compacted.")
+        return
+
+    def label(point) -> str:
+        files = len(agent.ws.net_changes(point.changes))
+        text = " ".join(point.typed.split())
+        return (text if len(text) <= 60 else text[:57] + "...") + (
+            f"  ({files} file{'s' if files != 1 else ''} changed since)" if files else "")
+
+    options = [(str(number), label(point)) for number, point in enumerate(points)][::-1][:20]
+    choice = ui.pick_option(options + [("", "Cancel")], default=options[0][0], message="Go back to before which message?")
+    if not choice:
+        return
+    point = points[int(choice)]
+    files = agent.ws.net_changes(point.changes)
+    if files:
+        names = ", ".join(c.rel for c in files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
+        what = ui.pick_option([("both", f"The chat and the files ({names})"), ("chat", "Only the chat, keep the files"),
+                               ("", "Cancel")], default="both", message="What should go back?")
+        if not what:
+            return
+    else:
+        what = "chat"
+    done, kept = agent.rewind(point, files=what == "both")
+    if done:
+        ui.info(f"Files as they were before: {', '.join(done)}")
+    if kept:
+        ui.warn(f"Left alone, because they were changed after the AI's last edit: {', '.join(kept)}")
+    if agent.commands_run > point.commands:
+        ui.warn("The AI also ran commands since then. What those did is not undone.")
+    if agent.messages:
+        autosave(agent, ui)
+    else:
+        sessions.delete("last")
+    ui.put_back(point.typed)
+    ui.info("Your message is back in the input box. Change it and send it again, or delete it.")
+
+
+def theme_command(argument: str, ui: TerminalUI) -> None:
+    name = argument.lower() or ui.pick_option([(t.name, f"{t.name}: {t.about}") for t in theme.THEMES.values()],
+                                              default=theme.now.name, message="Colours:")
+    if name not in theme.THEMES:
+        ui.warn(f"Choose one of: {', '.join(theme.THEMES)}")
+        return
+    theme.choose(name)
+    ui.console.print(f"[bold {theme.now.accent}]This is the {name} theme.[/]")
 
 
 def check_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) -> None:
@@ -400,13 +497,22 @@ def connect_mcp(agent: Agent, ui: TerminalUI) -> None:
         agent.mcp.connect()
 
 
+def _as_change(ws: Workspace, change) -> Change:
+    """A proposed change as an entry for the undo stack. Called before it is applied."""
+    path = ws.root / change.path
+    old, _ = ws.load(path) if path.is_file() else (None, False)
+    crlf = path.is_file() and b"\r\n" in path.read_bytes()
+    new = None if change.new_content is None else change.new_content.replace("\r\n", "\n")
+    return Change(path, change.path, old, new, crlf)
+
+
 def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bool:
     """Run a slash command. Returns True when the program should exit."""
     command, _, argument = text.partition(" ")
     command, argument = command.lower(), argument.strip()
 
     if command in ("/exit", "/quit"):
-        ui.console.print(f"[bold {ACCENT}]Goodbye![/]")
+        ui.console.print(f"[bold {theme.now.accent}]Goodbye![/]")
         return True
     if command == "/help":
         ui.console.print(HELP_TEXT)
@@ -439,6 +545,12 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         agent_command(argument, agent, ui, pending)
     elif command == "/team":
         team_command(argument, agent, ui, pending)
+    elif command == "/diff":
+        diff_command(argument, agent, ui)
+    elif command == "/rewind":
+        rewind_command(agent, ui)
+    elif command == "/theme":
+        theme_command(argument, ui)
     elif command == "/check":
         check_command(argument, agent, ui, pending)
     elif command == "/mcp":
@@ -487,7 +599,7 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
             ui.warn("Your /check runs after each change, so code the AI writes will run before you have seen it.")
     elif command == "/undo":
         try:
-            ui.info(agent.ws.undo())
+            ui.info(agent.undo())
         except ToolError as error:
             ui.warn(str(error))
     elif command == "/cd":
@@ -559,12 +671,14 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         if proposal is None:
             ui.warn("Nothing to apply. Run /propose first.")
         else:
+            applied = [_as_change(agent.ws, change) for change in proposal.changes]
             try:
                 result = apply_proposal(agent.ws.root, proposal)
             except ApplyError as error:
                 ui.warn(f"Not applied: {error}")
             else:
                 agent.pending_proposal = None
+                agent.ws.undo_stack += applied       # for /undo, /diff and /rewind
                 note = f"Applied {len(result.written)} file(s): " + ", ".join(result.written)
                 if result.backup_dir:
                     note += f". Originals kept in {result.backup_dir}"
@@ -608,7 +722,7 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
                 ui.info(f"Created {path}. Edit it, then run it with /{path.stem}.")
         else:
             for skill in skills.load_all(agent.ws.root, RESERVED).values():
-                ui.console.print(f"[bold {ACCENT}]/{skill.name}[/]  {escape(skill.description)}  "
+                ui.console.print(f"[bold {theme.now.accent}]/{skill.name}[/]  {escape(skill.description)}  "
                                  f"[dim]({skill.source})[/dim]", highlight=False)
             ui.info("Make your own with /skills new NAME. Project skills live in .etcode/skills/.")
     elif command == "/save":
@@ -663,6 +777,82 @@ def menu_commands(agent: Agent) -> dict[str, str]:
     return found
 
 
+def argument_options(agent: Agent, command: str, before: list[str], word: str) -> list[tuple[str, str]]:
+    """What can follow a command, for the menu: [(whole word, description)]. `before` holds the words in between."""
+    def ais(names=None) -> list[tuple[str, str]]:
+        ready = config.configured_providers() if names is None else names
+        found = [(name, config.PROVIDERS[name]["label"]) for name in ready]
+        return found + ([(f"ollama:{name}", "on this computer") for name in config.ollama_models()]
+                        if "ollama" in ready else [])
+
+    def specialists():
+        return [(p.name, p.description) for p in agents.load_all(agent.ws.root).values()]
+
+    if command == "/team":
+        role, equals, _ = word.partition("=")
+        if any("=" not in earlier for earlier in before):
+            return []           # the task has begun
+        if not equals:
+            return [(f"{name}=", "choose who does this") for name in team.ROLES] + [("rounds=", "how often to improve")]
+        if role == "rounds":
+            return [(f"rounds={n}", "") for n in range(1, team.MAX_ROUNDS + 1)]
+        members = ais() + ([(team.CLAUDE_CODE, "Claude Code")] if team.claude_code_path(agent.ws.root) else [])
+        return [(f"{role}={name}", about) for name, about in
+                members + (specialists() if role in team.SPECIALIST_ROLES else [])]
+    if command == "/agents" and before == ["model"]:
+        return [("same", "the same AI as the chat")] + ais()
+    if command == "/mcp" and len(before) == 1 and before[0] in ("remove", "trust", "untrust") and agent.mcp:
+        return [(name, "") for name in agent.mcp.servers]
+    if before:
+        return []
+    if command == "/ask":
+        chosen, comma, _ = word.rpartition(",")
+        used = chosen.split(",")
+        return [(chosen + comma + name, about) for name, about in ais() if name not in used] + (
+            [] if comma else [("all", "every AI you have set up")])
+    if command == "/model":
+        return ais() + [("default", "the usual model")]
+    if command == "/provider":
+        return [(name, config.model_for(name)) for name in config.configured_providers()]
+    if command == "/agent":
+        return specialists() + [("new", "make your own")]
+    if command == "/load":
+        return [(name, f"{saved_at}, {count} messages") for name, saved_at, count in sessions.list_sessions()]
+    if command == "/check":
+        return [(name, "") for name in checks.suggest(agent.ws.root)] + [("off", "stop checking")]
+    if command == "/diff":
+        return [(change.rel, change.summary) for change in agent.ws.net_changes()]
+    if command == "/theme":
+        return [(t.name, t.about) for t in theme.THEMES.values()]
+    if command in ("/cd", "/ls"):
+        head = word[:word.rfind("/") + 1]
+        try:
+            folders = sorted(entry.name for entry in (agent.ws.root / head).iterdir()
+                             if entry.is_dir() and entry.name not in IGNORED_DIRS and " " not in entry.name)
+        except OSError:
+            return []
+        return [(f"{head}{name}", "") for name in folders]
+    fixed = {"/effort": [*config.EFFORT_LEVELS, "default"], "/auto": ["on", "off"], "/stream": ["on", "off"],
+             "/agents": ["on", "off", "model"], "/skills": ["new"], "/mcp": ["add", "remove", "trust", "untrust"]}
+    return [(name, "") for name in fixed.get(command, [])]
+
+
+def start_facts(agent: Agent) -> list[tuple[str, str]]:
+    """Lines for the start screen."""
+    facts = [("AI", f"{config.PROVIDERS[agent.provider]['label']}, {config.model_for(agent.provider)}"),
+             ("Folder", str(agent.ws.root))]
+    try:
+        head = (agent.ws.root / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+        facts.append(("Branch", head.removeprefix("ref: refs/heads/") if head.startswith("ref:") else head[:10]))
+    except (OSError, UnicodeDecodeError):
+        pass
+    command = checks.get(agent.ws.root)
+    if command:
+        facts.append(("Check", command))
+    facts.append(("Rules", "ETCODE.md" if agent.instructions() else "none yet, /init writes an ETCODE.md"))
+    return facts
+
+
 def expand_skill(text: str, agent: Agent, ui: TerminalUI):
     """If text is /skillname [details], return the prompt to send. Returns None if it is not a skill."""
     first, _, args = text.partition(" ")
@@ -693,6 +883,7 @@ def autosave(agent: Agent, ui: TerminalUI) -> None:
 
 
 def run_once(agent: Agent, ui: TerminalUI, text: str, pending: list | None = None) -> None:
+    typed = text
     ui.show_received(text)
     text, attached, notes = expand_mentions(text, agent.ws)
     ui.show_attachments(attached, notes)
@@ -702,7 +893,7 @@ def run_once(agent: Agent, ui: TerminalUI, text: str, pending: list | None = Non
     if estimate > config.MAX_CONTEXT_TOKENS:
         ui.warn(f"This input is about {estimate:,} tokens, more than the {config.MAX_CONTEXT_TOKENS:,} "
                 "limit. The provider may reject it.")
-    agent.run_turn(text)
+    agent.run_turn(text, typed)
     if pending:
         pending.clear()
 
@@ -739,7 +930,8 @@ def main(argv=None) -> int:
         return 1
 
     if interactive:
-        ui.banner(ws.root)
+        theme.load()
+        ui.banner()
     provider = args.provider
     if not provider:
         if len(configured) == 1 or not interactive:
@@ -777,18 +969,21 @@ def main(argv=None) -> int:
         except sessions.SessionError as error:
             ui.warn(f"{error} Starting a new conversation.")
 
-    ui.console.print(f"\n[bold {ACCENT}]Using:[/] {provider} ({escape(config.model_for(provider))})")
-    ui.info("Enter sends. Alt+Enter adds a line. @file attaches a file. !command runs a command. / shows the commands.")
+    ui.start_screen(start_facts(agent))
+    bar = StatusBar(agent)
 
-    def toolbar() -> str:
-        auto = "auto-approve ON" if agent.auto_approve else "changes need approval"
-        return f" Enter send | Alt+Enter new line | @file | !cmd | /help | {agent.provider}, {auto}"
+    def toolbar(busy: bool):
+        return bar.fragments(busy, ui.console.width)
+
+    def options(command, before, word):
+        return argument_options(agent, command, before, word)
 
     while True:
         try:
-            text = ui.read_input(toolbar, menu_commands(agent)).strip()
+            bar.refresh()
+            text = ui.read_input(toolbar, menu_commands(agent), options, agent.ws.file_names).strip()
         except (EOFError, KeyboardInterrupt):
-            ui.console.print(f"\n[bold {ACCENT}]Goodbye![/]")
+            ui.console.print(f"\n[bold {theme.now.accent}]Goodbye![/]")
             return 0
         if not text:
             continue

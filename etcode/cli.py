@@ -13,8 +13,8 @@ from rich.markup import escape
 
 import time
 
-from . import (__version__, agents, ai, checks, config, context, mcp_tools, multi, ollama, sessions, skills, subagents,
-               team, theme, tools, transcript)
+from . import (__version__, agents, ai, checks, config, context, mcp_tools, multi, ollama, projects, sessions, skills,
+               subagents, team, theme, tools, transcript)
 from .agent import Agent, add_usage, describe_usage, new_totals
 from .attach import expand_mentions
 from .tools import IGNORED_DIRS, Change, ToolError, Workspace, diff_stats
@@ -48,6 +48,7 @@ COMMANDS = {   # name -> what the / menu says about it
     "/skills": "list or make reusable prompts",
     "/mcp": "plug-in tools",
     "/scan": "scan the project",
+    "/projects": "switch project or make a new one",
     "/cd": "change the working folder",
     "/ls": "list files",
     "/run": "run a shell command yourself",
@@ -584,6 +585,11 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
             ui.info(agent.undo())
         except ToolError as error:
             ui.warn(str(error))
+    elif command == "/projects":
+        folder = projects.choose(ui, agent.ws.root)
+        if folder:
+            handle_command(f"/cd {folder}", agent, ui, pending)
+            projects.remember(agent.ws)
     elif command == "/cd":
         if not argument:
             ui.info(f"Workspace: {agent.ws.root}")
@@ -877,6 +883,7 @@ def run_once(agent: Agent, ui: TerminalUI, text: str, pending: list | None = Non
         ui.warn(f"This input is about {estimate:,} tokens, more than the {limit:,} "
                 "limit. The AI may not see all of it.")
     agent.run_turn(text, typed)
+    projects.remember(agent.ws)
     if pending:
         pending.clear()
 
@@ -915,6 +922,11 @@ def main(argv=None) -> int:
     if interactive:
         theme.load()
         ui.banner()
+        if ws.root == projects.home() and args.workspace == "." and not args.continue_:
+            folder = projects.choose(ui, ws.root)
+            if folder:
+                ws = Workspace(folder)
+                projects.remember(ws)
     provider = args.provider
     if not provider:
         if len(configured) == 1 or not interactive:
@@ -953,8 +965,8 @@ def main(argv=None) -> int:
             ui.warn(f"{error} Starting a new conversation.")
 
     ui.start_screen(start_facts(agent))
-    if agent.ws.root == Path.home():
-        ui.info("  This is your home folder, with everything in it. For a project, go to its folder with /cd FOLDER.")
+    if agent.ws.root == projects.home():
+        ui.info("  This is your home folder, with everything in it. For a project, use /projects.")
     bar = StatusBar(agent)
 
     def toolbar(busy: bool):

@@ -52,6 +52,10 @@ Small models often describe work instead of doing it. When a local model answers
 
 Etcode asks Ollama for room for 16,384 tokens, because Ollama's own default (often 4,096) is half full before you type anything. This takes about 1 GB more memory with a 7B model. If your computer gets slow, set `ETCODE_OLLAMA_CONTEXT=8192`; for longer conversations, raise it.
 
+## Projects
+
+When you start `etcode` in your home folder, it asks which project you want to work on: one you used before, a new one, or another folder. A new project gets its own folder in `Projects` in your home folder; type a path instead of a name to put it somewhere else. In any other folder Etcode starts right away. `/projects` shows the same menu at any time.
+
 ## Using it
 
 | Do this | To get this |
@@ -64,6 +68,7 @@ Etcode asks Ollama for room for 16,384 tokens, because Ollama's own default (oft
 | `@path/to/file` | attach that file's contents; typing `@` opens a menu of your files |
 | `cat big.txt \| etcode` | send a huge input without the prompt |
 | `!git status` (or `/run git status`) | run a shell command yourself; the output is sent with your next message, handy for failing tests |
+| `/projects` | switch to a recent project or make a new one |
 | `/cd folder` | change the folder the AI works in (`/cd ..` goes up, `/cd` shows the current one) |
 | `/ls [folder]` | list files |
 | `/undo` | undo the last file change |

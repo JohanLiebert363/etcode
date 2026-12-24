@@ -88,7 +88,7 @@ def view(agent, pending=()) -> Panel:
     parts = [(label, count) for label, count in measure(agent, pending) if count]
     total = sum(count for _, count in parts)
     window = model_window(agent.provider)
-    limit = max(1, min(window or config.MAX_CONTEXT_TOKENS, config.MAX_CONTEXT_TOKENS))
+    limit = max(1, min(window or config.context_limit(agent.provider), config.MAX_CONTEXT_TOKENS))
     share = total / limit
     level = "red" if share >= 0.9 else "yellow" if share >= 0.7 else "green"
 
@@ -104,9 +104,9 @@ def view(agent, pending=()) -> Panel:
 
     body = [Text.from_markup(f"[bold {level}]{share:.0%} full[/]  about {total:,} of {limit:,} tokens"),
             _bar(parts, limit), Text(), table]
-    if agent.provider == "ollama" and window is None:
+    if agent.provider == "ollama" and window is None and config.OLLAMA_CONTEXT <= 0:
         body += [Text(), Text("The real limit of this local model is not known until it has been used, and may be much "
-                              "lower (often 4,096). Set OLLAMA_CONTEXT_LENGTH when you start Ollama to raise it.",
+                              "lower (often 4,096). Set ETCODE_OLLAMA_CONTEXT to choose it.",
                               style="yellow")]
     if share >= 0.7:
         body += [Text(), Text("Nearly full. /compact replaces the conversation with a summary, /clear forgets it.",

@@ -94,8 +94,8 @@ TOOL_SPECS = [
           ["path", "old_text", "new_text"]),
     _tool("run_command",
           "Run a shell command in the workspace folder and return its output. Use it for tests, builds, "
-          "git, and similar. The user approves every command. Each command runs in a fresh shell, so "
-          "'cd' does not carry over to the next command.",
+          "git, and similar. The user approves every command. The command 'cd FOLDER' alone moves the workspace "
+          "there; together with other commands, cd does not carry over to the next one.",
           {"command": {"type": "string"},
            "timeout_seconds": {"type": "integer", "description": "Default 60, maximum 600."}}, ["command"]),
     _tool("delete_file",
@@ -165,16 +165,34 @@ class Change:
         return f"{verb} {self.rel} (+{added} -{removed})"
 
 
+def cd_target(command: str) -> str | None:
+    """The folder, when a command does nothing but change folder."""
+    match = re.fullmatch(r"""\s*(?:cd|chdir)\s+(?:/d\s+)?(?:"([^"]+)"|'([^']+)'|([^\s"'&|;<>$%`][^"'&|;<>$%`]*))\s*""", command, re.IGNORECASE)
+    return next(filter(None, match.groups())).strip() if match else None
+
+
 class Workspace:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
         if not self.root.is_dir():
             raise ToolError(f"Workspace is not a folder: {self.root}")
+        self.home = self.root                 # the folder you chose; move() stays inside it
         self.undo_stack: list[Change] = []
         self._session = time.strftime("%Y%m%d-%H%M%S")
         self._backup_count = 0
 
     # ---- paths -------------------------------------------------------------
+
+    def move(self, folder: str) -> None:
+        """Make another folder the workspace, inside the one you chose. Undo keeps working."""
+        target = (self.root / folder).resolve()
+        if target != self.home and self.home not in target.parents:
+            raise ToolError(f"{folder} is outside the folder the user chose ({self.home}). Only the user can go there, with /cd.")
+        if not target.is_dir():
+            raise ToolError(f"There is no folder {folder} in {self.root}.")
+        self.root = target
+        for change in self.undo_stack:
+            change.rel = os.path.relpath(change.path, target).replace(os.sep, "/")
 
     def rel(self, path: Path) -> str:
         return "." if path == self.root else path.relative_to(self.root).as_posix()
@@ -419,10 +437,10 @@ class Workspace:
 
     def net_changes(self, start: int = 0) -> list[Change]:
         """One change per file: from how it was before undo_stack[start:] to how the last of them left it."""
-        files: dict[str, Change] = {}
+        files: dict[Path, Change] = {}
         for change in self.undo_stack[start:]:
-            first = files.get(change.rel)
-            files[change.rel] = Change(change.path, change.rel, first.old if first else change.old, change.new,
+            first = files.get(change.path)
+            files[change.path] = Change(change.path, change.rel, first.old if first else change.old, change.new,
                                        first.crlf if first and first.old is not None else change.crlf)
         return [change for change in files.values() if change.old != change.new]
 
@@ -463,7 +481,8 @@ class Workspace:
 
     def _backup(self, path: Path) -> None:
         self._backup_count += 1
-        target = self.root / ".etcode" / "backups" / self._session / str(self._backup_count) / self.rel(path)
+        target = (self.home / ".etcode" / "backups" / self._session / str(self._backup_count)
+                  / path.relative_to(self.home))
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
 

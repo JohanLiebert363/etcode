@@ -46,7 +46,11 @@ etcode local
 
 This sets up an AI that runs on your own computer with [Ollama](https://ollama.com). It checks whether Ollama is installed and offers to install it, suggests a model that fits your computer's memory, downloads it and tests it. It asks before installing or downloading anything. To get a specific model, name it: `etcode local qwen3:8b`.
 
-Then start with `etcode -p ollama`. Local models are slower and weaker than the cloud ones, and small ones may struggle to edit files. If a local model forgets things in long conversations, start Ollama with a larger memory for text, for example `OLLAMA_CONTEXT_LENGTH=16384`.
+Then start with `etcode -p ollama`. Local models are slower and weaker than the cloud ones, and small ones may struggle to edit files.
+
+Small models often describe work instead of doing it. When a local model answers with code or commands but does nothing, Etcode asks it once more to turn that into real steps, and you approve each one as usual. This does not happen when you asked a question.
+
+Etcode asks Ollama for room for 16,384 tokens, because Ollama's own default (often 4,096) is half full before you type anything. This takes about 1 GB more memory with a 7B model. If your computer gets slow, set `ETCODE_OLLAMA_CONTEXT=8192`; for longer conversations, raise it.
 
 ## Using it
 
@@ -121,7 +125,7 @@ The AI you are chatting with does the work, and a different AI is the critic whe
 
 The planner and the critic can also be a specialist agent (see below). Everyone can read files in your project, except secret ones, but nobody can change them. Claude Code is the exception: it only sees the task, the project map and what the others wrote. The team does not see the earlier conversation, so put what matters in the task. If an AI fails, another one from the same team takes over. When you chat with a local AI, Etcode asks before it sends the work to a cloud critic you did not name.
 
-When the result contains code, Etcode offers to have the AI put it into your files, and you approve each change as usual. You can also say "apply this" later. A task makes at least three requests, and more when members read files or there are several rounds. What Claude Code uses is not in Etcode's token count. A local model needs enough context for the whole log, see `OLLAMA_CONTEXT_LENGTH` above.
+When the result contains code, Etcode offers to have the AI put it into your files, and you approve each change as usual. You can also say "apply this" later. A task makes at least three requests, and more when members read files or there are several rounds. What Claude Code uses is not in Etcode's token count. A local model needs enough context for the whole log, see `ETCODE_OLLAMA_CONTEXT` above.
 
 ## Subagents
 
@@ -262,6 +266,7 @@ If a message fails, press the up arrow to bring it back. Daily limits and unpaid
 |---|---|---|
 | `ETCODE_MODEL_OPENAI` / `_GEMINI` / `_CLAUDE` / `_OLLAMA` | see `etcode/config.py` | model names in LiteLLM format, like `anthropic/claude-sonnet-5-5` |
 | `ETCODE_MAX_CONTEXT_TOKENS` | 120000 | oldest turns are dropped past this size |
+| `ETCODE_OLLAMA_CONTEXT` | 16384 | the same for local models, and what Etcode asks Ollama for; `0` leaves it to Ollama |
 | `ETCODE_TIMEOUT` | 120 | seconds to wait for a reply |
 | `ETCODE_MAX_STEPS` | 25 | requests the AI may make in one turn |
 | `ETCODE_REQUESTS_PER_MINUTE` | 0 (off) | space requests out to stay under a provider limit |

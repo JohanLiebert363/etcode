@@ -14,10 +14,11 @@ from rich.markup import escape
 import time
 
 from . import (__version__, agents, ai, checks, config, context, mcp_tools, multi, ollama, sessions, skills, subagents,
-               team, theme, transcript)
+               team, theme, tools, transcript)
 from .agent import Agent, add_usage, describe_usage, new_totals
 from .attach import expand_mentions
 from .tools import IGNORED_DIRS, Change, ToolError, Workspace, diff_stats
+from .ai import explain_error
 from .statusbar import StatusBar
 from .ui import HELP_TEXT, TerminalUI
 
@@ -93,31 +94,6 @@ def provider_options(names: list[str]) -> list[tuple[str, str]]:
     return [(name, f"{config.PROVIDERS[name]['label']}  ({config.model_for(name)})") for name in names]
 
 
-def explain_error(error: BaseException, provider: str) -> str:
-    """Turn a long provider error into something a person can act on."""
-    text = str(error)
-    lowered = text.lower()
-    if ai.is_rate_limit(error):
-        label = config.PROVIDERS.get(provider, {}).get("label", provider)
-        lines = [f"{label} refused the request: rate limit or quota reached."]
-        wait = ai.suggested_wait(error)
-        if "perday" in lowered.replace(" ", "") or "insufficient_quota" in lowered:
-            lines.append("This looks like a daily limit or an unpaid quota, so waiting a few minutes will not help.")
-        elif wait:
-            lines.append(f"It asked for a wait of about {wait:.0f} seconds.")
-        lines.append("Etcode makes one request per step, and free plans allow only a few per minute "
-                     "(Gemini's free tier allows 5).")
-        lines.append("Options: wait a minute and press the up arrow to resend; set ETCODE_REQUESTS_PER_MINUTE=4 "
-                     "so Etcode paces itself; switch AI with /provider; or turn on billing with the provider.")
-        return "\n".join(lines)
-    if (type(error).__name__ == "AuthenticationError" or "401" in text
-            or "invalid api key" in lowered or "api key not valid" in lowered):
-        return "The provider rejected your API key. Run `etcode keys` and paste it again."
-    if len(text) > 800:
-        text = text[:800] + "..."
-    return f"{type(error).__name__}: {text}"
-
-
 def _fence(text: str) -> str:
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     return "`" * max(3, longest + 1)
@@ -141,6 +117,9 @@ def run_user_command(command: str, agent: Agent, ui: TerminalUI, pending: list, 
     """You typed !command: run it now and send its output with your next message."""
     if not command:
         ui.warn("Usage: !COMMAND  (for example: !git status)")
+        return
+    if tools.cd_target(command):
+        handle_command(f"/cd {tools.cd_target(command)}", agent, ui, pending)
         return
     if os.name == "nt":
         command = for_windows(command)
@@ -304,6 +283,9 @@ def team_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) -> 
         chosen, rounds, task = team.parse(agent, argument)
     except ValueError as error:
         ui.warn(str(error))
+        return
+    if task and not re.search(r"\w", task):
+        ui.warn(f"That is not a task: {task}\n{team.USAGE}")
         return
     members = team.lineup(agent, chosen)
     if not task:
@@ -757,7 +739,7 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
             f"[dim]Provider: {agent.provider} ({escape(config.model_for(agent.provider))})\n"
             f"Workspace: {escape(str(agent.ws.root))}\n"
             f"Messages: {len(agent.messages)}, about {agent.estimated_tokens():,} tokens "
-            f"(limit {config.MAX_CONTEXT_TOKENS:,})\n"
+            f"(limit {config.context_limit(agent.provider):,})\n"
             f"Files changed: {agent.changes_applied}, commands run by the AI: {agent.commands_run}\n"
             f"Auto-approve files: {'on' if agent.auto_approve else 'off'}, "
             f"AI commands without asking: {'on' if agent.allow_commands else 'off'}, "
@@ -890,9 +872,10 @@ def run_once(agent: Agent, ui: TerminalUI, text: str, pending: list | None = Non
     if pending:
         text = text + "\n\n" + "\n\n".join(pending)
     estimate = ai.estimate_tokens([{"content": text}])
-    if estimate > config.MAX_CONTEXT_TOKENS:
-        ui.warn(f"This input is about {estimate:,} tokens, more than the {config.MAX_CONTEXT_TOKENS:,} "
-                "limit. The provider may reject it.")
+    limit = config.context_limit(agent.provider)
+    if estimate > limit:
+        ui.warn(f"This input is about {estimate:,} tokens, more than the {limit:,} "
+                "limit. The AI may not see all of it.")
     agent.run_turn(text, typed)
     if pending:
         pending.clear()
@@ -970,6 +953,8 @@ def main(argv=None) -> int:
             ui.warn(f"{error} Starting a new conversation.")
 
     ui.start_screen(start_facts(agent))
+    if agent.ws.root == Path.home():
+        ui.info("  This is your home folder, with everything in it. For a project, go to its folder with /cd FOLDER.")
     bar = StatusBar(agent)
 
     def toolbar(busy: bool):

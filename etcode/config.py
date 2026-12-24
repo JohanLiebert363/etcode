@@ -63,6 +63,9 @@ AUTOSAVE = _flag("ETCODE_AUTOSAVE", True)            # save the conversation aft
 MAX_INSTRUCTION_CHARS = 20_000                       # size cap for ETCODE.md
 REQUEST_TIMEOUT = _int_env("ETCODE_TIMEOUT", 120)            # seconds per request
 MAX_CONTEXT_TOKENS = _int_env("ETCODE_MAX_CONTEXT_TOKENS", 120_000)  # history budget
+# Room for text that Etcode asks Ollama for. Ollama's own default is often 4,096, half of which Etcode's rules and
+# tools need; what does not fit is silently cut off. 0 leaves it to Ollama.
+OLLAMA_CONTEXT = _int_env("ETCODE_OLLAMA_CONTEXT", _int_env("OLLAMA_CONTEXT_LENGTH", 16_384))
 MAX_STEPS = _int_env("ETCODE_MAX_STEPS", 25)                  # requests per turn
 WEB = _flag("ETCODE_WEB", True)                      # let the AI open web pages, asking for each site
 PROJECT_MAP = _flag("ETCODE_PROJECT_MAP", True)      # tell the AI about the project in every request (/map)
@@ -78,6 +81,13 @@ def sessions_dir() -> Path:
 
 
 MODEL_OVERRIDES: dict[str, str] = {}   # models chosen with /model, for this session only
+
+
+def context_limit(provider: str) -> int:
+    """Tokens that one request to this provider may have."""
+    if provider == "ollama" and OLLAMA_CONTEXT > 0:
+        return min(OLLAMA_CONTEXT, MAX_CONTEXT_TOKENS)
+    return MAX_CONTEXT_TOKENS
 
 
 def model_for(provider: str) -> str:

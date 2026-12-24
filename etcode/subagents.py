@@ -109,7 +109,7 @@ def _research(agent, system: str, number: int, job: dict, target, run: dict, can
         if cancel.is_set():
             return "(cancelled)"
         last = step > 0 and (step == config.SUBAGENT_MAX_STEPS - 1
-                             or ai.estimate_tokens(messages) > config.MAX_CONTEXT_TOKENS * 0.6)
+                             or ai.estimate_tokens(messages) > config.context_limit(provider) * 0.6)
         if last:
             messages.append({"role": "user", "content": REPORT_NOW})
         reply = ai.chat(provider, messages, tools=READ_SPECS + ([GIT_SPEC] if job["agent"] else []),

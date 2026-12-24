@@ -12,7 +12,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import agents, ai, config, multi, subagents, tools
+from . import agents, ai, config, multi, subagents
 
 CLAUDE_CODE = "claude-code"
 CLAUDE_CODE_MODEL = "sonnet"
@@ -129,16 +129,7 @@ def _ask_claude_code(root: Path, model: str | None, system: str, prompt: str) ->
 
 
 def _tool_calls(reply) -> list[tuple[str, str, str]]:
-    """[(id, name, arguments)]. Some small local models write the call as JSON text instead of making it."""
-    if reply.tool_calls:
-        return [(call.id, call.function.name, call.function.arguments or "{}") for call in reply.tool_calls]
-    text = re.sub(r"^```\w*\n|\n?```$", "", (reply.content or "").strip())
-    try:
-        data = json.loads(text)
-        name, arguments = data["name"], data["arguments"]
-    except (ValueError, KeyError, TypeError):
-        return []
-    return [("call_text", name, json.dumps(arguments))] if name in tools.READ_ONLY else []
+    return [(call.id, call.function.name, call.function.arguments or "{}") for call in reply.tool_calls]
 
 
 def _ask_ai(agent, role: str, member: Member, system: str, prompt: str) -> str:
@@ -165,7 +156,7 @@ def _ask_ai(agent, role: str, member: Member, system: str, prompt: str) -> str:
         if not calls:
             return reply.content
         step += 1
-        messages.append({"role": "assistant", "content": reply.content if reply.tool_calls else None, "tool_calls": [
+        messages.append({"role": "assistant", "content": reply.content or None, "tool_calls": [
             {"id": key, "type": "function", "function": {"name": name, "arguments": raw}} for key, name, raw in calls]})
         for key, name, raw in calls:
             result = subagents._read_tool(agent.ws, name, raw)

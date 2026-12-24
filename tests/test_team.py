@@ -136,14 +136,13 @@ class RunTests(TeamBase):
         (root / ".env").write_text("K=hidden", encoding="utf-8")
         steps = [reply("", [tool_call("read_file", {"path": "a.py"}, "1"), tool_call("read_file", {"path": ".env"}, "2"),
                             tool_call("write_file", {"path": "b", "content": "x"}, "3")]),
-                 reply('```json\n{"name": "list_files", "arguments": {}}\n```'), reply("DONE")]
+                 reply("DONE")]
         with mock.patch.object(ai, "chat", side_effect=steps) as chat:
             self.assertEqual(team._ask(agent, "builder", team.Member("gemini"), "log"), "DONE")
         results = [m["content"] for m in chat.call_args.args[1] if m["role"] == "tool"]
         self.assertIn("SECRET_OF_A", results[0])
         self.assertTrue(results[1].startswith("Error") and "hidden" not in results[1])
         self.assertTrue(results[2].startswith("Error"))
-        self.assertIn("a.py", results[3])                       # a call that was written as text
         self.assertFalse((root / "b").exists())
 
     def test_model_without_tools_and_endless_reading(self):

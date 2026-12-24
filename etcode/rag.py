@@ -17,6 +17,10 @@ class RAGUnavailable(RuntimeError):
     """Local RAG cannot be used (missing package, missing database, Ollama not running)."""
 
 
+class RAGNotSetUp(RAGUnavailable):
+    """The optional package or the database is not there: the user does not use local RAG."""
+
+
 def provider_may_receive_context(provider: str) -> bool:
     """True only for providers that run on this machine."""
     return provider in RAG_ALLOWED_PROVIDERS
@@ -56,12 +60,12 @@ def get_collection():
         try:
             import chromadb  # optional: pip install "etcode[rag]"
         except ImportError as error:
-            raise RAGUnavailable(
+            raise RAGNotSetUp(
                 "chromadb is not installed (pip install \"etcode[rag]\")"
             ) from error
 
         if not RAG_DB_PATH.exists():
-            raise RAGUnavailable(
+            raise RAGNotSetUp(
                 f"RAG database not found: {RAG_DB_PATH}"
             )
 

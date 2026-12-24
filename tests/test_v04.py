@@ -69,6 +69,8 @@ class FakeUI:
             def __enter__(self): return self
             def __exit__(self, *a): return False
 
+            def replace(self, text): ui.streamed = text
+
             def write(self, piece):
                 Stream.shown = True
                 ui.streamed = getattr(ui, "streamed", "") + piece

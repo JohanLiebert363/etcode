@@ -1,6 +1,7 @@
 """Talks to the AI providers through LiteLLM."""
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
@@ -196,6 +197,56 @@ def finish_usage(reply: Reply, model: str, messages: list) -> Reply:
     return reply
 
 
+_CALL_BLOCK = re.compile(r"<tool_call>\s*(.*?)\s*(?:</tool_call>|\Z)|```\w*\s*\n(.*?)\n?\s*```", re.DOTALL)
+
+
+def _read_calls(text: str, names: set[str]) -> list[tuple[str, str]] | None:
+    """[(name, arguments as JSON)] when the text is nothing but calls of known tools, otherwise None."""
+    decoder, found, position = json.JSONDecoder(strict=False), [], 0
+    text = text.strip()
+    while position < len(text):
+        try:
+            data, position = decoder.raw_decode(text, position)
+        except ValueError:
+            return None
+        for call in data if isinstance(data, list) else [data]:
+            if isinstance(call, dict) and isinstance(call.get("function"), dict):
+                call = call["function"]
+            if not isinstance(call, dict) or not isinstance(call.get("name"), str) or call["name"] not in names:
+                return None
+            arguments = call.get("arguments", call.get("parameters"))
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments, strict=False)
+                except ValueError:
+                    return None
+            if not isinstance(arguments, dict):
+                return None
+            found.append((call["name"], json.dumps(arguments)))
+        while position < len(text) and text[position] in " \t\r\n,;":
+            position += 1
+    return found or None
+
+
+def calls_in_text(text: str, names: set[str]) -> tuple[str, list]:
+    """Small local models often write a tool call as text instead of making it. Returns (the rest of the
+    text, the calls). Only whole blocks that are valid calls of tools that were offered count."""
+    calls = _read_calls(text, names)
+    rest = "" if calls else text
+    if not calls:
+        calls = []
+
+        def take(match):
+            found = _read_calls(match.group(1) or match.group(2) or "", names)
+            calls.extend(found or [])
+            return "" if found else match.group(0)
+
+        rest = _CALL_BLOCK.sub(take, text).strip()
+    return rest, [SimpleNamespace(id=f"call_text_{number}", type="function",
+                                  function=SimpleNamespace(name=name, arguments=arguments))
+                  for number, (name, arguments) in enumerate(calls)]
+
+
 def chat(provider: str, messages: list, tools: list | None = None, notify=None, on_text=None,
          effort: str | None = None, model: str | None = None) -> Reply:
     """Send one request and return a Reply. With on_text, the answer is streamed:
@@ -252,7 +303,12 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
             else:
                 message = response.choices[0].message
                 reply = Reply(message.content or "", list(message.tool_calls or []), getattr(response, "usage", None))
-            return finish_usage(reply, model, messages)
+            finish_usage(reply, model, messages)
+            if provider == "ollama" and tools and not reply.tool_calls:
+                rest, calls = calls_in_text(reply.content, {tool["function"]["name"] for tool in tools})
+                if calls:
+                    reply.content, reply.tool_calls = rest, calls
+            return reply
         except Exception as error:
             if shown[0]:
                 raise    # text is already on screen; retrying would print it twice

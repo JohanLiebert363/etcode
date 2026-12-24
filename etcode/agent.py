@@ -83,7 +83,9 @@ class Agent:
         base = (
             "You are Etcode, an AI coding assistant running in the user's terminal.\n"
             f"Workspace folder: {self.ws.root}\n"
-            f"Operating system: {platform.system()}\n\n"
+            f"Operating system: {platform.system()}\n"
+            + ("Commands run in cmd.exe: use dir, type, copy, move and del, not ls, cat, cp, mv and rm.\n"
+               if platform.system() == "Windows" else "") + "\n"
             "You can list, search and read files, create, edit or delete them, and run shell commands, all with tools. "
             "All paths are relative to the workspace. The user reviews every change and every command first.\n"
             "Rules:\n"
@@ -198,6 +200,8 @@ class Agent:
             return
         try:
             matches = rag.search_code(user_text, limit=3)
+        except rag.RAGNotSetUp:      # you never asked for it, so there is nothing to report
+            return
         except Exception as error:   # RAG is optional: never let it break a turn
             if not self._rag_warned:
                 self._rag_warned = True
@@ -360,6 +364,8 @@ class Agent:
                     with self.ui.stream_reply() as stream:
                         reply = ai.chat(self.provider, messages, tools=self._tool_specs(),
                                         notify=self.ui.warn, on_text=stream.write, **self._chat_kwargs())
+                        if reply.tool_calls:      # a call that was written as text is not part of the reply
+                            stream.replace(reply.content or "")
                     return reply, stream.shown
                 with self.ui.status("Thinking..."):
                     reply = ai.chat(self.provider, messages, tools=self._tool_specs(), notify=self.ui.warn,

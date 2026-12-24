@@ -190,6 +190,10 @@ class _StreamView:
         now = time.monotonic()
         self._next_draw = now + max(0.1, 4 * (now - started))    # long replies are drawn less often
 
+    def replace(self, text: str) -> None:
+        """Show this instead of what was streamed."""
+        self.text = text
+
     def _title(self) -> None:
         self.ui.console.print()
         self.ui.console.print(Rule(f"[bold {theme.now.accent}]ETCODE[/]", style=theme.now.accent, align="left"))
@@ -198,6 +202,8 @@ class _StreamView:
         self._status.stop()
         if self._box:
             self._box.preview = ""
+            if not self.text.strip():
+                return False
             self._title()
             self.ui.console.print(Markdown(self.text))
         elif self._live:

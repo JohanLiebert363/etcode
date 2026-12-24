@@ -123,11 +123,27 @@ def _fence(text: str) -> str:
     return "`" * max(3, longest + 1)
 
 
+def for_windows(command: str) -> str:
+    """ls, cat and pwd as the Windows command prompt knows them. Anything less simple is left as it is."""
+    program, *words = command.split()
+    paths = [word.replace("/", "\\") for word in words if not word.startswith("-")]
+    flags = "".join(word[1:] for word in words if word.startswith("-"))
+    if re.search(r"[\"'|<>&^%$*]", command) or set(flags) - set("lah"):
+        return command
+    if program == "ls":
+        return " ".join(["dir"] + (["/a"] if "a" in flags else []) + paths)
+    if program == "cat" and paths and not flags:
+        return " ".join(["type"] + paths)
+    return "cd" if command.strip() == "pwd" else command
+
+
 def run_user_command(command: str, agent: Agent, ui: TerminalUI, pending: list, timeout: int = 120) -> None:
     """You typed !command: run it now and send its output with your next message."""
     if not command:
         ui.warn("Usage: !COMMAND  (for example: !git status)")
         return
+    if os.name == "nt":
+        command = for_windows(command)
     try:
         with ui.status("Running..."):
             result = agent.ws.run_command(command, timeout_seconds=timeout)

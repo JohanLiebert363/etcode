@@ -76,6 +76,7 @@ HELP_TEXT = """\
   /rewind          go back to an earlier message, with or without the files
   /theme [NAME]    change the colours
   /undo            undo the last file change
+  /projects        switch to a recent project or make a new one
   /cd FOLDER       change the folder the AI works in
   /ls [FOLDER]     list files
   !COMMAND         run a shell command yourself; its output goes with your next message
@@ -299,6 +300,11 @@ class TerminalUI:
 
     def tool_error(self, text: str) -> None:
         self.console.print(f"[red]    {escape(text)}[/red]")
+
+    def ask_text(self, message: str) -> str:
+        """One line of text; empty to cancel."""
+        return self._ask(f"[bold {theme.now.accent}]{escape(message)}[/] [dim](Enter alone cancels)[/dim]", default="",
+                         show_default=False, console=self.console)
 
     def confirm(self, message: str) -> bool:
         return self.interactive and self._ask(f"[bold {theme.now.accent}]{escape(message)}[/]", choices=["y", "n"],

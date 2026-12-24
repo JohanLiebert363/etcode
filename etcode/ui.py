@@ -338,6 +338,17 @@ class TerminalUI:
                                     default=options[0][0], message="Continue with another AI?")
         return choice or None
 
+    def show_result(self, result: str, limit: int = 12) -> None:
+        """The start of what a command of the AI printed."""
+        lines = [line for line in result.splitlines() if line.strip() and line != "--- stdout ---"]
+        if lines[:1] == ["exit code: 0"]:
+            lines = lines[1:]
+        more = len(lines) - limit
+        for line in lines[:limit]:
+            self.console.print(Text("    " + line[:300], style="dim"))
+        if more > 0:
+            self.console.print(Text(f"    ... {more} more lines", style="dim"))
+
     def show_command_output(self, command: str, output: str) -> None:
         self.console.print(Panel(Text(output.rstrip() or "(no output)"), title=Text(f"$ {command}"),
                                  title_align="left", border_style="dim"))

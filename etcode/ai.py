@@ -203,7 +203,7 @@ _CALL_BLOCK = re.compile(r"<tool_call>\s*(.*?)\s*(?:</tool_call>|\Z)|```\w*\s*\n
 def _read_calls(text: str, names: set[str]) -> list[tuple[str, str]] | None:
     """[(name, arguments as JSON)] when the text is nothing but calls of known tools, otherwise None."""
     decoder, found, position = json.JSONDecoder(strict=False), [], 0
-    text = text.strip()
+    text = re.sub(r"\A\s*(?:\d+[.)]|[-*])\s+(?=[{\[])", "", text).strip()      # "1. {...}": a call as a list item
     while position < len(text):
         try:
             data, position = decoder.raw_decode(text, position)
@@ -248,9 +248,10 @@ def calls_in_text(text: str, names: set[str]) -> tuple[str, list]:
 
 
 def chat(provider: str, messages: list, tools: list | None = None, notify=None, on_text=None,
-         effort: str | None = None, model: str | None = None) -> Reply:
+         effort: str | None = None, model: str | None = None, schema: dict | None = None) -> Reply:
     """Send one request and return a Reply. With on_text, the answer is streamed:
-    on_text(piece) is called as text arrives. model replaces the provider's usual model."""
+    on_text(piece) is called as text arrives. model replaces the provider's usual model.
+    With schema, the answer is JSON of that shape."""
     if provider not in config.PROVIDERS:
         raise ValueError(f"Unknown provider: {provider}")
 
@@ -277,8 +278,13 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
 
     if provider == "ollama":
         kwargs["api_base"] = config.OLLAMA_API_BASE
+        if config.OLLAMA_CONTEXT > 0:
+            kwargs["num_ctx"] = config.OLLAMA_CONTEXT
     else:
         kwargs["api_key"] = key
+    if schema:
+        kwargs["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}
+        kwargs["temperature"] = 0
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = "auto"
@@ -351,3 +357,28 @@ def trim_history(messages: list, budget_tokens: int) -> tuple[list, int]:
         dropped += next_turn
         kept = kept[next_turn:]
     return kept, dropped
+
+
+def explain_error(error: BaseException, provider: str) -> str:
+    """Turn a long provider error into something a person can act on."""
+    text = str(error)
+    lowered = text.lower()
+    if is_rate_limit(error):
+        label = config.PROVIDERS.get(provider, {}).get("label", provider)
+        lines = [f"{label} refused the request: rate limit or quota reached."]
+        wait = suggested_wait(error)
+        if "perday" in lowered.replace(" ", "") or "insufficient_quota" in lowered:
+            lines.append("This looks like a daily limit or an unpaid quota, so waiting a few minutes will not help.")
+        elif wait:
+            lines.append(f"It asked for a wait of about {wait:.0f} seconds.")
+        lines.append("Etcode makes one request per step, and free plans allow only a few per minute "
+                     "(Gemini's free tier allows 5).")
+        lines.append("Options: wait a minute and press the up arrow to resend; set ETCODE_REQUESTS_PER_MINUTE=4 "
+                     "so Etcode paces itself; switch AI with /provider; or turn on billing with the provider.")
+        return "\n".join(lines)
+    if (type(error).__name__ == "AuthenticationError" or "401" in text
+            or "invalid api key" in lowered or "api key not valid" in lowered):
+        return "The provider rejected your API key. Run `etcode keys` and paste it again."
+    if len(text) > 800:
+        text = text[:800] + "..."
+    return f"{type(error).__name__}: {text}"

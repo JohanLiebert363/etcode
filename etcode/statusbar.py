@@ -37,7 +37,7 @@ class StatusBar:
         owner, fixed, window = self._known
         if owner is None or owner[0] != self.agent.provider:
             window = None
-        limit = min(window or config.MAX_CONTEXT_TOKENS, config.MAX_CONTEXT_TOKENS)
+        limit = min(window or config.context_limit(self.agent.provider), config.MAX_CONTEXT_TOKENS)
         return (fixed + self.agent.estimated_tokens()) / max(1, limit)
 
     def _spent(self) -> str:

@@ -122,8 +122,10 @@ class ContextTests(Base):
         self.assertIn(f"of {config.MAX_CONTEXT_TOKENS:,} tokens", shown)
         self.assertNotIn("/compact", shown)
         agent.provider = "ollama"
-        self.assertIn("OLLAMA_CONTEXT_LENGTH", self.shown(agent, None))
-        self.assertNotIn("OLLAMA_CONTEXT_LENGTH", self.shown(agent, 8192))
+        self.assertIn(f"of {config.OLLAMA_CONTEXT:,} tokens", self.shown(agent, None))
+        with mock.patch.object(config, "OLLAMA_CONTEXT", 0):         # left to Ollama, so not known
+            self.assertIn("ETCODE_OLLAMA_CONTEXT", self.shown(agent, None))
+        self.assertNotIn("ETCODE_OLLAMA_CONTEXT", self.shown(agent, 8192))
         full = self.shown(agent, 1000)
         self.assertIn("of 1,000 tokens", full)
         self.assertIn("/compact", full)

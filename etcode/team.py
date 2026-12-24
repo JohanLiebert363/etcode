@@ -140,7 +140,7 @@ def _ask_ai(agent, role: str, member: Member, system: str, prompt: str) -> str:
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
     can_read, step = True, 0
     while True:
-        last = step >= MAX_READ_STEPS or ai.estimate_tokens(messages) > config.MAX_CONTEXT_TOKENS * 0.7
+        last = step >= MAX_READ_STEPS or ai.estimate_tokens(messages) > config.context_limit(member.provider) * 0.7
         if last and step:
             messages.append({"role": "user", "content": ANSWER_NOW})
         try:   # streamed, so that a slow local model does not run into the time limit for a whole reply
@@ -208,11 +208,22 @@ def _work(agent, members: dict[str, Member], role: str, log: str, title: str) ->
             if not answer:
                 raise TeamError("empty reply")
         except Exception as error:
-            agent.ui.warn(f"{title}: {member.label} failed: {str(error)[:400]}")
+            reason = str(error)[:400] if isinstance(error, TeamError) else ai.explain_error(error, member.provider)
+            agent.ui.warn(f"{title}: {member.label} failed: {reason}")
+            for name in [name for name, m in members.items() if m == member and m != Member(agent.provider)]:
+                members[name] = Member(agent.provider)       # so the next round does not fail the same way
             continue
+        answer = _own_words(answer) or answer
         agent.ui.show_model_answer(f"{title}: {member.label}", answer)
         return answer
     return None
+
+
+def _own_words(answer: str) -> str:
+    """Small models copy the labels of the log: drop their own and anything they wrote for the others."""
+    names = "|".join(role.capitalize() for role in ROLES)
+    answer = re.sub(rf"\A\s*\[(?:{names})\][ \t]*:?\s*", "", answer)
+    return re.split(rf"^\[(?:{names})\]", answer, maxsplit=1, flags=re.MULTILINE)[0].strip()
 
 
 def is_satisfied(criticism: str) -> bool:

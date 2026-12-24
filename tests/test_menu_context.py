@@ -1,5 +1,6 @@
 """The / menu and /context."""
 import asyncio
+import io
 import re
 import unittest
 from pathlib import Path
@@ -8,6 +9,8 @@ from unittest import mock
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from rich.console import Console
+from rich.panel import Panel
 
 from test_multimodel import UI, Base, make_agent
 
@@ -88,20 +91,38 @@ class ContextTests(Base):
         self.assertGreater(parts["Etcode's rules"], 100)
         self.assertEqual(parts["Plug-in tools (MCP)"], 0)
 
-    def test_report(self):
+    def shown(self, agent, window, width=80):
+        console = Console(width=width, file=io.StringIO())
+        with mock.patch.object(context, "model_window", return_value=window):
+            console.print(context.view(agent))
+        return console.file.getvalue()
+
+    def test_view(self):
         _, agent = make_agent("gemini", UI())
         with mock.patch.object(context, "model_window", return_value=None):
             cli.handle_command("/context", agent, agent.ui, [])
-            shown = agent.ui.console.print.call_args.args[0]
-            self.assertIn(f"of {config.MAX_CONTEXT_TOKENS:,} tokens", shown)
-            self.assertNotIn("/compact", shown)
-            agent.provider = "ollama"
-            self.assertIn("OLLAMA_CONTEXT_LENGTH", context.report(agent))
-        with mock.patch.object(context, "model_window", return_value=1000):
-            full = context.report(agent)
+        self.assertIsInstance(agent.ui.console.print.call_args.args[0], Panel)
+        shown = self.shown(agent, None)
+        self.assertIn(f"of {config.MAX_CONTEXT_TOKENS:,} tokens", shown)
+        self.assertNotIn("/compact", shown)
+        agent.provider = "ollama"
+        self.assertIn("OLLAMA_CONTEXT_LENGTH", self.shown(agent, None))
+        self.assertNotIn("OLLAMA_CONTEXT_LENGTH", self.shown(agent, 8192))
+        full = self.shown(agent, 1000)
         self.assertIn("of 1,000 tokens", full)
         self.assertIn("/compact", full)
         self.assertRegex(full, r"Free +0")
+
+    def test_bar_is_always_the_same_length(self):
+        labels = list(context.COLORS)
+        for parts in ([], [(labels[0], 1)], [(name, 1) for name in labels], [(name, 900) for name in labels]):
+            bar = context._bar(parts, 1000)
+            self.assertEqual(len(bar), context.BAR_WIDTH)
+        self.assertEqual(context._bar([(labels[0], 1)], 10 ** 6).spans[0].end, 1)   # small, but visible
+
+    def test_every_part_has_a_colour(self):
+        _, agent = make_agent()
+        self.assertEqual([label for label, _ in context.measure(agent)], list(context.COLORS))
 
     def test_ollama_window(self):
         answer = mock.MagicMock()

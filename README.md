@@ -52,7 +52,7 @@ Then start with `etcode -p ollama`. Local models are slower and weaker than the 
 
 | Do this | To get this |
 |---|---|
-| Enter | send your message |
+| Enter | send your message (the input stays at the bottom of the terminal while you type) |
 | Alt+Enter (or Ctrl+J) | add a new line |
 | `/` | opens a menu of commands and skills; keep typing to narrow it, Tab or the arrow keys pick, Enter fills it in and Enter again sends |
 | Paste anything | big pastes show as `[Pasted text #1: N lines]` and the full text is sent |

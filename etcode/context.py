@@ -3,9 +3,30 @@ from __future__ import annotations
 
 import json
 
+from rich.console import Group
+from rich.markup import escape
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
 from . import ai, config, ollama, rag
 
-BAR_WIDTH = 30
+BAR_WIDTH = 50
+BLOCK = "\u2588"
+FREE_COLOR = "grey30"
+
+COLORS = {   # fixed, so a part keeps its colour as others come and go
+    "Etcode's rules": "grey62",
+    "Your ETCODE.md": "gold1",
+    "Project map": "dark_orange",
+    "Tools": "steel_blue1",
+    "Plug-in tools (MCP)": "medium_purple1",
+    "Local code references": "hot_pink",
+    "Your messages and attached files": "spring_green3",
+    "AI replies": "cyan1",
+    "Files read and command output": "indian_red1",
+    "Waiting for your next message": "khaki3",
+}
 
 
 def _tokens(text: str) -> int:
@@ -49,21 +70,44 @@ def model_window(provider: str) -> int | None:
         return None   # a model litellm does not know
 
 
-def report(agent, pending=()) -> str:
+def _bar(parts: list[tuple[str, int]], limit: int) -> Text:
+    """One coloured strip. Every part gets at least one cell, so small ones can be seen."""
+    bar, used, scale = Text(), 0, max(limit, sum(count for _, count in parts), 1)
+    for label, count in parts:
+        cells = min(max(1, round(count / scale * BAR_WIDTH)), BAR_WIDTH - used)
+        bar.append(BLOCK * cells, style=COLORS[label])
+        used += cells
+    return bar.append(BLOCK * (BAR_WIDTH - used), style=FREE_COLOR)
+
+
+def view(agent, pending=()) -> Panel:
+    """The whole /context screen."""
     agent.refresh_project_map()
     parts = [(label, count) for label, count in measure(agent, pending) if count]
     total = sum(count for _, count in parts)
     window = model_window(agent.provider)
-    limit = min(window or config.MAX_CONTEXT_TOKENS, config.MAX_CONTEXT_TOKENS)
-    share = total / limit if limit > 0 else 1.0
-    filled = min(BAR_WIDTH, round(share * BAR_WIDTH))
-    lines = [f"{agent.provider} ({config.model_for(agent.provider)})",
-             f"[{'#' * filled}{'-' * (BAR_WIDTH - filled)}] about {total:,} of {limit:,} tokens ({share:.0%})", ""]
-    lines += [f"{label:<34}{count:>9,}" for label, count in parts]
-    lines.append(f"{'Free':<34}{max(0, limit - total):>9,}")
+    limit = max(1, min(window or config.MAX_CONTEXT_TOKENS, config.MAX_CONTEXT_TOKENS))
+    share = total / limit
+    level = "red" if share >= 0.9 else "yellow" if share >= 0.7 else "green"
+
+    table = Table(box=None, show_header=False, padding=(0, 1), pad_edge=False)
+    table.add_column()
+    table.add_column()
+    table.add_column(justify="right")
+    table.add_column(justify="right", style="dim")
+    for label, count in parts:
+        table.add_row(Text(BLOCK, style=COLORS[label]), label, f"{count:,}", f"{count / limit:.1%}")
+    free = max(0, limit - total)
+    table.add_row(Text(BLOCK, style=FREE_COLOR), "Free", f"{free:,}", f"{free / limit:.1%}", style="dim")
+
+    body = [Text.from_markup(f"[bold {level}]{share:.0%} full[/]  about {total:,} of {limit:,} tokens"),
+            _bar(parts, limit), Text(), table]
     if agent.provider == "ollama" and window is None:
-        lines += ["", "The real limit of this local model is not known until it has been used, and may be much lower "
-                      "(often 4,096). Set OLLAMA_CONTEXT_LENGTH when you start Ollama to raise it."]
+        body += [Text(), Text("The real limit of this local model is not known until it has been used, and may be much "
+                              "lower (often 4,096). Set OLLAMA_CONTEXT_LENGTH when you start Ollama to raise it.",
+                              style="yellow")]
     if share >= 0.7:
-        lines += ["", "Nearly full. /compact replaces the conversation with a summary, /clear forgets it."]
-    return "\n".join(lines)
+        body += [Text(), Text("Nearly full. /compact replaces the conversation with a summary, /clear forgets it.",
+                              style=level)]
+    return Panel(Group(*body), title=f"[bold]Context[/] [dim]{escape(config.model_for(agent.provider))}[/]",
+                 title_align="left", border_style="dark_orange", padding=(1, 2), expand=False)

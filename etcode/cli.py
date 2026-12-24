@@ -451,8 +451,8 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         ui.console.print(escape(text or "No project map: the folder is empty, or ETCODE_PROJECT_MAP=0 is set."))
     elif command == "/context":
         with ui.status("Measuring..."):
-            text = context.report(agent, pending)
-        ui.console.print(escape(text), highlight=False)
+            view = context.view(agent, pending)
+        ui.console.print(view)
     elif command == "/compact":
         try:
             with ui.status("Summarising..."):

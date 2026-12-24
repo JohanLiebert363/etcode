@@ -60,13 +60,13 @@ HELP_TEXT = """\
   /context         what fills the AI's memory and how much room is left
   /compact         replace a long conversation with a summary to free up space
   /export [FILE]   save the conversation as Markdown
-  /stream [on|off] show replies as they are written
+  /stream \\[on|off] show replies as they are written
   /save [NAME]     save this conversation; /load NAME restores it; /sessions lists them
   /init            have the AI write an ETCODE.md with instructions for this project
   /effort [LEVEL]  how hard the AI thinks: low, medium, high, or default (Gemini and OpenAI)
   /skills          list skills (reusable prompts); run one with /NAME, make one with /skills new NAME
                    built in: /review /explain /fix /test /commit /plan
-  /auto [on|off]   apply file changes without asking (commands still ask)
+  /auto \\[on|off]   apply file changes without asking (commands still ask)
   /undo            undo the last file change
   /cd FOLDER       change the folder the AI works in
   /ls [FOLDER]     list files
@@ -74,6 +74,23 @@ HELP_TEXT = """\
                    (/run COMMAND does the same)
   /status          show provider, model, workspace, context size and token use
   /exit            quit"""
+
+
+MENU_ROWS = 8      # room made above the input for the / menu
+
+
+def _pin_to_bottom(session, menu_open) -> None:
+    """Keep the input on the last lines of the terminal: free rows go above it, not below, so the / menu
+    opens upwards and the input does not move. Adds the line above the input too."""
+    from prompt_toolkit.filters import is_done
+    from prompt_toolkit.layout import ConditionalContainer, Dimension, FloatContainer, Window, walk
+
+    window = session.layout.current_window
+    area = next((c for c in walk(session.layout.container) if isinstance(c, FloatContainer)), None)
+    line = Window(height=1, char="\u2500", style="class:input-line")
+    spacer = Window(height=lambda: Dimension(min=0, preferred=MENU_ROWS if menu_open() else 0))
+    area.content.children[:0] = [ConditionalContainer(spacer, filter=~is_done), line]
+    window.dont_extend_height = lambda: True
 
 
 class _StreamView:
@@ -382,10 +399,12 @@ class TerminalUI:
                 multiline=True,
                 key_bindings=keys,
                 completer=self._completer,
-                complete_while_typing=typing_command,   # also keeps the menu's empty lines away otherwise
+                complete_while_typing=typing_command,
+                reserve_space_for_menu=0,               # _pin_to_bottom makes the room instead
                 prompt_continuation=lambda width, line, wrap: "  ",
                 style=Style.from_dict({
                     "bottom-toolbar": "noreverse fg:#8a7a6a bg:default",
+                    "input-line": "bold fg:#ff8c00",
                     "completion-menu.completion": "fg:#efb679 bg:#2a2420",
                     "completion-menu.completion.current": "noreverse bold fg:#1a1410 bg:#ff8c00",
                     "completion-menu.meta.completion": "fg:#a09080 bg:#2a2420",
@@ -393,9 +412,9 @@ class TerminalUI:
                 }),
                 mouse_support=False,
             )
+            _pin_to_bottom(self._session, typing_command)
         self._completer.commands = commands or {}
         self.console.print()
-        self.console.print(Rule(style=BOLD))
         text = self._session.prompt(bottom_toolbar=toolbar)
         for label, data in self._pastes.items():
             text = text.replace(label, data)

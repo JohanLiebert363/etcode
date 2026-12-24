@@ -74,8 +74,8 @@ class _Above:
 class LiveBox:
     """One appearance of the box: start() ... stop(). `session` is a PromptSession."""
 
-    def __init__(self, session, draft: str = ""):
-        self.session, self.draft = session, draft
+    def __init__(self, session, draft: str = "", toolbar=None):
+        self.session, self.draft, self._toolbar = session, draft, toolbar
         self.statuses: list = []          # texts next to the spinner; the last one is shown
         self.preview: str = ""            # end of the reply being written, with ANSI colours
         self.last_typed = 0.0
@@ -152,7 +152,7 @@ class LiveBox:
         app.erase_when_done = True
         typed += self._typed
         try:
-            self.session.prompt(bottom_toolbar=" Enter send after this reply | Ctrl+C stop the AI",
+            self.session.prompt(bottom_toolbar=lambda: self._toolbar(True) if self._toolbar else " Ctrl+C: stop",
                                 default=self.draft, handle_sigint=False, refresh_interval=0.12,
                                 pre_run=self._on_ready)
         except (EOFError, KeyboardInterrupt):

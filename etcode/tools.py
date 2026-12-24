@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import itertools
 import os
 import re
 import shutil
@@ -415,6 +416,50 @@ class Workspace:
             self.undo_stack.append(change)
             raise ToolError(f"Could not undo {change.rel}: {error}")
         return f"Undid: restored {change.rel}"
+
+    def net_changes(self, start: int = 0) -> list[Change]:
+        """One change per file: from how it was before undo_stack[start:] to how the last of them left it."""
+        files: dict[str, Change] = {}
+        for change in self.undo_stack[start:]:
+            first = files.get(change.rel)
+            files[change.rel] = Change(change.path, change.rel, first.old if first else change.old, change.new,
+                                       first.crlf if first and first.old is not None else change.crlf)
+        return [change for change in files.values() if change.old != change.new]
+
+    def _is_untouched(self, change: Change) -> bool:
+        """True when the file still is as this change left it."""
+        if not change.path.exists():
+            return change.new is None
+        try:
+            return self.load(change.path)[0] == change.new
+        except (ToolError, OSError):
+            return False
+
+    def rewind(self, start: int) -> tuple[list[str], list[str]]:
+        """Undo undo_stack[start:]. Files that were edited since by someone else are left alone.
+        Returns (files put back, files left alone)."""
+        done, kept = [], []
+        for change in self.net_changes(start):
+            if not self._is_untouched(change):
+                kept.append(change.rel)
+                continue
+            try:
+                if change.path.exists():
+                    self._backup(change.path)
+                if change.old is None:
+                    change.path.unlink(missing_ok=True)
+                else:
+                    self._write(change.path, change.old, change.crlf)
+            except OSError:
+                kept.append(change.rel)
+            else:
+                done.append(change.rel)
+        self.undo_stack[start:] = [change for change in self.undo_stack[start:] if change.rel in kept]
+        return done, kept
+
+    def file_names(self, limit: int = 5000) -> list[str]:
+        """Files the AI may read, for the @ menu."""
+        return [self.rel(path) for path in itertools.islice(self._walk_files(self.root), limit)]
 
     def _backup(self, path: Path) -> None:
         self._backup_count += 1

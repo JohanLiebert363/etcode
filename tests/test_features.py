@@ -203,7 +203,7 @@ class CliCommandTests(unittest.TestCase):
         self.assertIn("from-shell", ui.console.file.getvalue())
         self.assertEqual(len(pending), 1)
         sent = []
-        with mock.patch.object(agent, "run_turn", side_effect=sent.append):
+        with mock.patch.object(agent, "run_turn", side_effect=lambda text, typed: sent.append(text)):
             cli.run_once(agent, ui, "why?", pending)
         self.assertTrue(sent[0].startswith("why?"))
         self.assertIn("from-shell", sent[0])

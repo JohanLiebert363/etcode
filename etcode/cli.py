@@ -14,7 +14,7 @@ from rich.markup import escape
 import time
 
 from . import (__version__, agents, ai, checks, config, mcp_tools, multi, ollama, sessions, skills, subagents,
-               transcript)
+               team, transcript)
 from .agent import Agent, add_usage, describe_usage, new_totals
 from .attach import expand_mentions
 from .tools import ToolError, Workspace
@@ -23,7 +23,7 @@ from .ui import ACCENT, HELP_TEXT, TerminalUI
 COMMANDS = {"/help", "/exit", "/quit", "/clear", "/provider", "/auto", "/undo", "/status",
             "/cd", "/ls", "/run", "/stream", "/save", "/load", "/sessions", "/effort", "/skills", "/scan", "/plan", "/propose", "/apply",
             "/model", "/ask", "/agents", "/compact", "/export", "/map",
-            "/agent", "/check", "/mcp"}
+            "/agent", "/check", "/mcp", "/team"}
 RESERVED = {c[1:] for c in COMMANDS} | {"init"}
 
 INIT_PROMPT = (
@@ -246,6 +246,44 @@ def agent_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) ->
     ui.info(f"Session: {describe_usage(agent.usage)}. The report is in the chat, so you can say \"fix these\".")
 
 
+def team_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) -> None:
+    """/team task: Planner, Builder, Critic and Boss work on one task in turn."""
+    try:
+        chosen, task = team.parse(agent, argument)
+    except ValueError as error:
+        ui.warn(str(error))
+        return
+    members = team.lineup(agent, chosen)
+    if not task:
+        ui.info("\n".join(f"{role.capitalize()}: {member.label}" for role, member in members.items()))
+        ui.info(f"Available: {', '.join(team.available(agent.ws.root)) or 'none'}. "
+                f"As planner or critic also: {', '.join(agents.load_all(agent.ws.root))}.\n{team.USAGE}")
+        return
+    # The user picked a local AI for this chat, so ask before a cloud critic they did not name sees the work.
+    if agent.provider == "ollama" and "critic" not in chosen and members["critic"].provider != "ollama":
+        if not ui.confirm(f"Send this task and the team's work to {members['critic'].label} for criticism? "
+                          "(no = stay on your local AI)"):
+            members["critic"] = team.Member(agent.provider)
+    task, attached, notes = expand_mentions(task, agent.ws)
+    ui.show_attachments(attached, notes)
+    if pending:
+        task += "\n\n" + "\n\n".join(pending)
+    spent = dict(agent.usage)
+    try:
+        team.run(agent, members, task)
+    except KeyboardInterrupt:
+        ui.warn("Cancelled.")
+        return
+    except team.TeamError as error:
+        ui.warn(str(error))
+        return
+    pending.clear()
+    ui.show_usage(f"This task: {agent.usage['prompt'] - spent['prompt']:,} in, "
+                  f"{agent.usage['completion'] - spent['completion']:,} out. Session: {describe_usage(agent.usage)}.")
+    autosave(agent, ui)
+    ui.info("The result is in the chat. No files were changed; say \"apply this\" to have the AI make the changes.")
+
+
 def check_command(argument: str, agent: Agent, ui: TerminalUI, pending: list) -> None:
     root = agent.ws.root
     current = checks.get(root)
@@ -369,6 +407,8 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
         ask_command(argument, agent, ui, pending)
     elif command == "/agent":
         agent_command(argument, agent, ui, pending)
+    elif command == "/team":
+        team_command(argument, agent, ui, pending)
     elif command == "/check":
         check_command(argument, agent, ui, pending)
     elif command == "/mcp":
@@ -718,7 +758,7 @@ def main(argv=None) -> int:
                 ui.warn(f"Unknown command {first_word}. Type /help for commands or /skills for skills.")
                 continue
             text = expanded
-        elif first_word in COMMANDS and ("\n" not in text or first_word in ("/ask", "/agent")):
+        elif first_word in COMMANDS and ("\n" not in text or first_word in ("/ask", "/agent", "/team")):
             if handle_command(text, agent, ui, pending):
                 return 0
             continue

@@ -49,6 +49,8 @@ HELP_TEXT = """\
   /ask AI,AI TEXT  several models answer side by side (/ask claude,gemini why is this slow?)
   /agent NAME TEXT run a specialist: reviewer, debugger, tester, security, architect
                    /agent lists them, /agent new NAME makes your own
+  /team TASK       Planner, Builder, Critic and Boss do a task in turn (/team critic=claude TASK);
+                   /team alone shows who does what
   /check [COMMAND] run your tests after every change by the AI; /check runs them now, /check off stops
   /mcp             plug-in tools: /mcp add NAME COMMAND, /mcp remove NAME, /mcp trust|untrust NAME TOOL
   /agents          what subagents did; /agents on|off, /agents model NAME|same

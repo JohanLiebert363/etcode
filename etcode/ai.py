@@ -192,6 +192,8 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
     key = config.get_key(provider)
     if not key:
         info = config.PROVIDERS[provider]
+        if provider == "ollama":
+            raise MissingKeyError("No Ollama server set. Run `etcode ollama ADDRESS` first.")
         raise MissingKeyError(
             f"No API key for {info['label']}. Run `etcode keys` to add one, "
             f"or set {info['env']}."
@@ -210,6 +212,12 @@ def chat(provider: str, messages: list, tools: list | None = None, notify=None, 
         timeout=config.REQUEST_TIMEOUT,
         num_retries=0,
     )
+    if provider == "ollama":
+        from . import ollama
+
+        kwargs["api_base"] = ollama.normalize_url(key) + "/v1"
+        kwargs["api_key"] = "ollama"   # required by the client, ignored by Ollama
+        kwargs["timeout"] = max(config.REQUEST_TIMEOUT, 600)   # loading a local model can take minutes
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = "auto"

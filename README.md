@@ -38,6 +38,32 @@ etcode
 
 You can also set `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` instead of using the page.
 
+## Using Ollama on another computer
+
+Ollama runs the model on one computer; Etcode runs on another and works on the files there.
+
+On the computer with Ollama (Windows), let it accept connections from your network, then quit Ollama from the tray and start it again:
+
+```
+setx OLLAMA_HOST 0.0.0.0
+setx OLLAMA_CONTEXT_LENGTH 32768
+```
+
+Allow port 11434 through its firewall (PowerShell as administrator):
+
+```
+New-NetFirewallRule -DisplayName "Ollama LAN" -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress LocalSubnet -Action Allow
+```
+
+On the computer with Etcode, using the other one's address (`ipconfig` shows it):
+
+```
+etcode ollama 192.168.1.20
+etcode -p ollama
+```
+
+Pick a model that supports tools, such as `qwen3`. A larger context uses more memory; if you lower it, set `ETCODE_MAX_CONTEXT_TOKENS` below it. Ollama has no password and the traffic is not encrypted, so only do this on a network you trust and never forward the port to the internet.
+
 ## Using it
 
 | Do this | To get this |
@@ -140,6 +166,7 @@ If a message fails, press the up arrow to bring it back. Daily limits and unpaid
 | Variable | Default | Meaning |
 |---|---|---|
 | `ETCODE_MODEL_OPENAI` / `_GEMINI` / `_CLAUDE` | see `etcode/config.py` | model names in LiteLLM format, like `anthropic/claude-sonnet-5-5` |
+| `ETCODE_OLLAMA_URL`, `ETCODE_MODEL_OLLAMA` | saved by `etcode ollama` | Ollama server address and model |
 | `ETCODE_MAX_CONTEXT_TOKENS` | 120000 | oldest turns are dropped past this size |
 | `ETCODE_TIMEOUT` | 120 | seconds to wait for a reply |
 | `ETCODE_MAX_STEPS` | 25 | requests the AI may make in one turn |

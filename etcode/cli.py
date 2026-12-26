@@ -35,6 +35,9 @@ def parse_args(argv=None):
     keys = commands.add_parser("keys", help="open the page where you save your API keys")
     keys.add_argument("--port", type=int, default=5000)
     keys.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    server = commands.add_parser("ollama", help="use an Ollama server on this or another computer")
+    server.add_argument("address", help="for example 192.168.1.20 or http://my-pc:11434")
+    server.add_argument("-m", "--model", help="model to use (default: ask, or the first one installed)")
     parser.add_argument("-w", "--workspace", default=".", help="folder the AI may read and change (default: current folder)")
     parser.add_argument("-p", "--provider", choices=list(config.PROVIDERS), help="skip the provider question")
     parser.add_argument("-c", "--continue", dest="continue_", action="store_true",
@@ -53,6 +56,13 @@ def explain_error(error: BaseException, provider: str) -> str:
     """Turn a long provider error into something a person can act on."""
     text = str(error)
     lowered = text.lower()
+    if provider == "ollama":
+        if "does not support tools" in lowered:
+            return ("This Ollama model cannot use tools, which Etcode needs. Pick another with "
+                    "`etcode ollama ADDRESS --model NAME`, for example qwen3.")
+        if "connection" in lowered or "timeout" in lowered or "timed out" in lowered:
+            return (f"Could not reach Ollama at {config.get_key('ollama')}. Check that it is running there, "
+                    "that OLLAMA_HOST is 0.0.0.0 on that computer, and that its firewall allows port 11434.")
     if ai.is_rate_limit(error):
         label = config.PROVIDERS.get(provider, {}).get("label", provider)
         lines = [f"{label} refused the request: rate limit or quota reached."]
@@ -120,7 +130,9 @@ def handle_command(text: str, agent: Agent, ui: TerminalUI, pending: list) -> bo
                 agent.provider = ui.pick_provider(provider_options(available), default=agent.provider)
                 ui.info(f"Now using {agent.provider} ({config.model_for(agent.provider)}).")
         elif argument not in config.PROVIDERS:
-            ui.warn("Usage: /provider openai | gemini | claude")
+            ui.warn("Usage: /provider openai | gemini | claude | ollama")
+        elif argument == "ollama" and not config.get_key("ollama"):
+            ui.warn("No Ollama server set. Run `etcode ollama ADDRESS` in another terminal.")
         elif argument not in config.configured_providers():
             ui.warn(f"No API key for {argument}. Run `etcode keys` in another terminal to add one.")
         else:
@@ -289,6 +301,37 @@ def run_once(agent: Agent, ui: TerminalUI, text: str, pending: list | None = Non
         pending.clear()
 
 
+def setup_ollama(address: str, model: str | None, ui: TerminalUI) -> int:
+    """`etcode ollama ADDRESS`: check the server, choose a model, remember both."""
+    from . import ollama
+    from .web import save_keys
+
+    try:
+        url = ollama.normalize_url(address)
+        models = ollama.list_models(url)
+    except ollama.OllamaError as error:
+        ui.warn(str(error))
+        return 1
+    if not models:
+        ui.warn("Connected, but no models are installed there. Run `ollama pull qwen3` on that computer.")
+        return 1
+    if model:
+        if model not in models and f"{model}:latest" not in models:
+            ui.warn(f"{model} is not installed there. Installed: {', '.join(models)}")
+            return 1
+    elif len(models) == 1 or not ui.interactive:
+        model = models[0]
+    else:
+        model = ui.pick_option([(name, name) for name in models], default=models[0], message="Ollama model:")
+    try:
+        save_keys({"ollama": url, "ollama_model": model})
+    except OSError as error:
+        ui.warn(f"Could not save the settings: {error}")
+        return 1
+    ui.info(f"Using Ollama at {url} with {model}. Start with: etcode -p ollama")
+    return 0
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     if args.command == "keys":
@@ -297,6 +340,8 @@ def main(argv=None) -> int:
         return 0
     interactive = sys.stdin.isatty()
     ui = TerminalUI(interactive)
+    if args.command == "ollama":
+        return setup_ollama(args.address, args.model, ui)
 
     try:
         ws = Workspace(args.workspace)
@@ -307,10 +352,14 @@ def main(argv=None) -> int:
     configured = config.configured_providers()
     if not configured:
         ui.warn("No API keys found. Run `etcode keys` to add one, "
-                "or set OPENAI_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY.")
+                "set OPENAI_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY, "
+                "or use an Ollama server with `etcode ollama ADDRESS`.")
         return 1
     if args.provider and args.provider not in configured:
-        ui.warn(f"No API key for {args.provider}.")
+        if args.provider == "ollama":
+            ui.warn("No Ollama server set. Run `etcode ollama ADDRESS` first.")
+        else:
+            ui.warn(f"No API key for {args.provider}.")
         return 1
 
     if interactive:

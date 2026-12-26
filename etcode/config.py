@@ -22,6 +22,8 @@ PROVIDERS = {
     "openai": {"label": "OpenAI", "env": "OPENAI_API_KEY", "model": "openai/gpt-4o"},
     "gemini": {"label": "Google Gemini", "env": "GEMINI_API_KEY", "model": "gemini/gemini-3.5-flash"},
     "claude": {"label": "Anthropic Claude", "env": "ANTHROPIC_API_KEY", "model": "anthropic/claude-sonnet-5-5"},
+    # Ollama has no key: its "key" is the server address, saved by `etcode ollama ADDRESS`.
+    "ollama": {"label": "Ollama", "env": "ETCODE_OLLAMA_URL", "model": "openai/qwen3"},
 }
 
 
@@ -58,7 +60,12 @@ def sessions_dir() -> Path:
 
 
 def model_for(provider: str) -> str:
-    return os.environ.get(f"ETCODE_MODEL_{provider.upper()}") or PROVIDERS[provider]["model"]
+    chosen = os.environ.get(f"ETCODE_MODEL_{provider.upper()}")
+    if provider == "ollama":
+        chosen = chosen or load_key_file().get("ollama_model")
+        if chosen:   # Ollama is reached through its OpenAI-compatible API
+            return chosen if chosen.startswith("openai/") else f"openai/{chosen}"
+    return chosen or PROVIDERS[provider]["model"]
 
 
 def load_key_file() -> dict:

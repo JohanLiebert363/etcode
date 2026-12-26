@@ -41,7 +41,7 @@ HELP_TEXT = """\
 [bold]Commands[/bold]
   /help            show this help
   /clear           forget the conversation
-  /provider [NAME] switch AI: pick from a menu, or name it (openai, gemini, claude)
+  /provider [NAME] switch AI: pick from a menu, or name it (openai, gemini, claude, ollama)
   /stream [on|off] show replies as they are written
   /save [NAME]     save this conversation; /load NAME restores it; /sessions lists them
   /init            have the AI write an ETCODE.md with instructions for this project

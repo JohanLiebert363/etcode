@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand tracker</title>
+<link rel="icon" href="data:,">
+<style>
+  /* A cutting-mat green workbench with one tape colour per finger. */
+  :root {
+    --mat: #17463f;
+    --mat-deep: #0f332e;
+    --mat-line: #3d7067;
+    --chalk: #f3f7ee;
+    --chalk-soft: #b9d0c6;
+    --thumb: #ff9166;
+    --index: #ffd447;
+    --middle: #8ce99a;
+    --ring: #74cbff;
+    --pinky: #ffa3e0;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 20px;
+    padding: 20px;
+    background: var(--mat);
+    color: var(--chalk);
+    font: 500 1rem/1.45 ui-rounded, "SF Pro Rounded", "Nunito", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  [hidden] { display: none !important; }
+
+  .stage {
+    --ratio: 1.7778;
+    position: relative;
+    justify-self: center;
+    align-self: center;
+    width: min(100%, calc((100dvh - 250px) * var(--ratio)));
+    min-width: min(100%, 300px);
+    aspect-ratio: var(--ratio);
+    background: var(--mat-deep);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  video { object-fit: cover; transform: scaleX(-1); }
+
+  /* With the welcome text showing, the box grows to fit the words. */
+  .stage.idle { display: grid; aspect-ratio: auto; min-height: min(56vw, 100dvh - 250px); }
+  .welcome {
+    position: relative;
+    display: grid;
+    align-content: safe center;
+    justify-items: start;
+    gap: 14px;
+    padding: clamp(18px, 6vw, 72px);
+    background: var(--mat-deep);
+  }
+  h1 { margin: 0; font-size: clamp(1.6rem, 4.5vw, 3.2rem); line-height: 1.05; font-weight: 750; letter-spacing: -.02em; }
+  .welcome p { margin: 0; max-width: 46ch; color: var(--chalk-soft); }
+  .welcome p.error { color: var(--chalk); border-left: 4px solid var(--thumb); padding-left: 12px; }
+  button {
+    font: inherit;
+    font-weight: 700;
+    min-height: 44px;
+    padding: 10px 20px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--index);
+    color: #10231f;
+    cursor: pointer;
+  }
+  button:hover { background: #ffe07a; }
+  button:disabled { background: var(--mat-line); color: var(--chalk); cursor: progress; }
+  button:focus-visible { outline: 3px solid var(--chalk); outline-offset: 3px; }
+  .stop { position: absolute; top: 12px; right: 12px; background: var(--mat-deep); color: var(--chalk); }
+  .stop:hover { background: var(--mat); }
+
+  .readout {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: end;
+    gap: clamp(12px, 4vw, 56px);
+    width: min(100%, 860px);
+    justify-self: center;
+  }
+  .hand { text-align: center; }
+  .hand:first-child { justify-self: end; }
+  .hand:last-child { justify-self: start; }
+  .fingers { display: flex; justify-content: center; align-items: flex-end; gap: clamp(4px, 1vw, 10px); height: 116px; border-bottom: 3px solid var(--mat-line); }
+  .finger {
+    width: clamp(15px, 4.4vw, 36px);
+    height: 24px;
+    border: 3px solid var(--mat-line);
+    border-bottom: 0;
+    border-radius: 18px 18px 0 0;
+    transition: height .14s ease-out;
+  }
+  .finger.up { height: var(--length); background: var(--colour); border-color: var(--colour); }
+  .hand p { margin: 8px 0 0; font-size: .95rem; color: var(--chalk-soft); }
+  .total { text-align: center; }
+  .total strong { display: block; font-size: 5.5rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 2ch; }
+  .total span { font-size: .95rem; color: var(--chalk-soft); }
+
+  @media (max-width: 560px) {
+    body { padding: 12px; }
+    .total strong { font-size: 3.6rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { .finger { transition: none; } }
+</style>
+</head>
+<body>
+<main class="stage idle" id="stage">
+  <video id="video" playsinline muted aria-label="Your camera, mirrored"></video>
+  <canvas id="overlay" aria-hidden="true"></canvas>
+  <button class="stop" id="stop" type="button" hidden>Stop camera</button>
+  <section class="welcome" id="welcome">
+    <h1>Show me your hands</h1>
+    <p>This follows 21 points on each hand and counts the fingers you hold up. The video stays on this device.</p>
+    <p class="error" id="error" role="alert" hidden></p>
+    <button id="start" type="button">Start camera</button>
+  </section>
+</main>
+
+<section class="readout" aria-label="Finger count">
+  <div class="hand" id="Left"><div class="fingers" aria-hidden="true"></div><p>No left hand</p></div>
+  <div class="total"><strong id="total">0</strong><span id="totalLabel">fingers up</span></div>
+  <div class="hand" id="Right"><div class="fingers" aria-hidden="true"></div><p>No right hand</p></div>
+</section>
+
+<script type="module">
+const LIBRARY = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("overlay"), ctx = canvas.getContext("2d");
+
+// Landmark numbers run from the base of each finger to its tip. 0 is the wrist.
+const FINGERS = [
+  { name: "thumb",  points: [1, 2, 3, 4],     length: "62px" },
+  { name: "index",  points: [5, 6, 7, 8],     length: "98px" },
+  { name: "middle", points: [9, 10, 11, 12],  length: "112px" },
+  { name: "ring",   points: [13, 14, 15, 16], length: "102px" },
+  { name: "pinky",  points: [17, 18, 19, 20], length: "78px" },
+];
+const PALM = [0, 1, 5, 9, 13, 17, 0];
+const styles = getComputedStyle(document.documentElement);
+for (const f of FINGERS) f.colour = styles.getPropertyValue(`--${f.name}`).trim();
+
+// The view is a mirror, so each hand's fingers appear in the order you see them.
+const bars = { Left: [], Right: [] };
+for (const side of ["Left", "Right"]) {
+  FINGERS.forEach((f, i) => {
+    const bar = document.createElement("div");
+    bar.className = "finger";
+    bar.style.setProperty("--colour", f.colour);
+    bar.style.setProperty("--length", f.length);
+    bars[side][i] = bar;
+  });
+  const row = $(side).querySelector(".fingers");
+  row.append(...(side === "Left" ? [...bars.Left].reverse() : bars.Right));
+}
+
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+/* Which fingers are up, thumb first. Uses ratios of 3D distances, so it does not
+   depend on which way the hand points or how far away it is. A finger that is
+   already up needs a clearer change to count as down, which stops flicker. */
+function fingersUp(p, before) {
+  return FINGERS.map((f, i) => {
+    const [, middleJoint, nextJoint, tip] = f.points;
+    const wasUp = before?.[i];
+    if (i === 0) {
+      // An open thumb's tip is farther from the pinky's base than its last joint is.
+      return distance(p[tip], p[17]) / distance(p[nextJoint], p[17]) > (wasUp ? 0.98 : 1.04);
+    }
+    // An open finger's tip is farther from the wrist than its middle joint is.
+    return distance(p[tip], p[0]) / distance(p[middleJoint], p[0]) > (wasUp ? 1.0 : 1.1);
+  });
+}
+
+/* One hand per side. If the model gives both hands the same side, the less
+   certain one takes the other side. */
+function assignSides(result) {
+  const hands = result.landmarks.map((points, i) => ({
+    points,
+    world: result.worldLandmarks[i],
+    side: result.handedness[i][0].categoryName,
+    score: result.handedness[i][0].score,
+  })).sort((a, b) => b.score - a.score);
+  if (hands.length === 2 && hands[0].side === hands[1].side) {
+    hands[1].side = hands[0].side === "Left" ? "Right" : "Left";
+  }
+  return hands;
+}
+
+let previous = {};
+
+function show(hands) {
+  const now = {};
+  for (const hand of hands) now[hand.side] = hand.up = fingersUp(hand.world, previous[hand.side]);
+  previous = now;
+
+  let total = 0;
+  for (const side of ["Left", "Right"]) {
+    const up = now[side];
+    const count = up ? up.filter(Boolean).length : 0;
+    total += count;
+    bars[side].forEach((bar, i) => bar.classList.toggle("up", Boolean(up?.[i])));
+    setText($(side).querySelector("p"), up ? `${side} hand: ${count}` : `No ${side.toLowerCase()} hand`);
+  }
+  setText($("total"), String(total));
+  setText($("totalLabel"), total === 1 ? "finger up" : "fingers up");
+  draw(hands);
+}
+
+function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+function draw(hands) {
+  const scale = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.round(canvas.clientWidth * scale), h = Math.round(canvas.clientHeight * scale);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineCap = ctx.lineJoin = "round";
+
+  for (const { points, up } of hands) {
+    const at = points.map(p => [(1 - p.x) * w, p.y * h]);
+    const size = Math.hypot(at[0][0] - at[9][0], at[0][1] - at[9][1]);
+    const thick = Math.max(3 * scale, Math.min(size * 0.06, 12 * scale));
+    const line = (ids, colour, width) => {
+      ctx.beginPath();
+      ids.forEach((id, i) => i ? ctx.lineTo(...at[id]) : ctx.moveTo(...at[id]));
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    };
+    const dot = (id, colour, radius) => {
+      ctx.beginPath();
+      ctx.arc(...at[id], radius, 0, Math.PI * 2);
+      ctx.fillStyle = colour;
+      ctx.fill();
+    };
+    // Dark edge first, so the lines stay visible on any background.
+    const edge = "rgba(8, 32, 28, .75)";
+    line(PALM, edge, thick * 1.7);
+    for (const f of FINGERS) line(f.points, edge, thick * 1.7);
+    line(PALM, "#f3f7ee", thick * 0.7);
+    dot(0, "#f3f7ee", thick);
+    FINGERS.forEach((f, i) => {
+      line(f.points, f.colour, thick);
+      for (const id of f.points.slice(0, 3)) dot(id, "#f3f7ee", thick * 0.55);
+      const tip = f.points[3];
+      dot(tip, edge, thick * (up[i] ? 1.9 : 1.1));
+      dot(tip, f.colour, thick * (up[i] ? 1.5 : 0.8));
+    });
+  }
+}
+
+let trackerPromise = null;
+
+function loadTracker() {
+  trackerPromise ??= (async () => {
+    const { HandLandmarker, FilesetResolver } = await import(`${LIBRARY}/vision_bundle.mjs`);
+    const files = await FilesetResolver.forVisionTasks(`${LIBRARY}/wasm`);
+    const create = delegate => HandLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: MODEL, delegate },
+      runningMode: "VIDEO",
+      numHands: 2,
+    });
+    try { return await create("GPU"); }
+    catch { return await create("CPU"); }
+  })();
+  trackerPromise.catch(() => { trackerPromise = null; });
+  return trackerPromise;
+}
+
+function explain(error, stage) {
+  if (stage === "model") return "The hand model did not load. Check your internet connection, then start the camera again.";
+  if (stage === "tracking") return "Hand tracking stopped working. Reload the page, then start the camera again.";
+  switch (error?.name) {
+    case "NotAllowedError": return "Camera access is blocked. Allow the camera for this page in your browser's address bar, then start it again.";
+    case "NotFoundError": return "No camera was found. Plug one in, then start it again.";
+    case "NotReadableError": return "Another app is using the camera. Close that app, then start the camera again.";
+    default: return "The camera did not start. Check that it is connected, then start it again.";
+  }
+}
+
+let stream = null, frameRequest = 0, lastFrame = -1;
+
+function stop(message) {
+  cancelAnimationFrame(frameRequest);
+  stream?.getTracks().forEach(track => track.stop());
+  stream = null;
+  video.srcObject = null;
+  show([]);
+  $("stop").hidden = true;
+  $("welcome").hidden = false;
+  $("stage").classList.add("idle");
+  $("start").disabled = false;
+  $("start").textContent = "Start camera";
+  $("error").hidden = !message;
+  $("error").textContent = message || "";
+}
+
+async function start() {
+  $("error").hidden = true;
+  $("start").disabled = true;
+  $("start").textContent = "Waiting for the camera";
+  let stage = "camera";
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return stop("This browser only allows the camera on https pages, localhost or a file opened from this computer. Open the page one of those ways.");
+    }
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    stream.getVideoTracks()[0].addEventListener("ended", () => stop("The camera was disconnected. Plug it back in, then start it again."));
+    video.srcObject = stream;
+    await video.play();
+
+    stage = "model";
+    $("start").textContent = "Loading the hand model";
+    const tracker = await loadTracker();
+    if (!stream) return; // The camera was unplugged while the model loaded.
+
+    $("welcome").hidden = true;
+    $("stage").classList.remove("idle");
+    $("stop").hidden = false;
+    lastFrame = -1;
+    const tick = () => {
+      try {
+        if (video.readyState >= 2 && video.currentTime !== lastFrame) {
+          lastFrame = video.currentTime;
+          show(assignSides(tracker.detectForVideo(video, performance.now())));
+        }
+      } catch (error) {
+        console.error(error);
+        trackerPromise = null;
+        return stop(explain(error, "tracking"));
+      }
+      frameRequest = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch (error) {
+    console.error(error);
+    stop(explain(error, stage));
+  }
+}
+
+const fitStage = () => {
+  if (video.videoWidth) $("stage").style.setProperty("--ratio", video.videoWidth / video.videoHeight);
+};
+video.addEventListener("loadedmetadata", fitStage);
+video.addEventListener("resize", fitStage); // Phones change this when they are turned.
+$("start").addEventListener("click", start);
+$("stop").addEventListener("click", () => { stop(); $("start").focus(); });
+</script>
+</body>
+</html>
